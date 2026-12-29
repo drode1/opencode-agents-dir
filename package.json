@@ -2,21 +2,30 @@
   "name": "opencode-agents-dir",
   "version": "0.1.0",
   "private": true,
-  "description": "Bridge existing .agents files into OpenCode",
-  "repository": "git+ssh://git@git.eremezov.ru/e.remezov/opencode-agents-dir.git",
   "type": "module",
   "exports": {
-    ".": "./src/index.js"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
   },
   "files": [
-    "src",
+    "dist",
     "README.md",
     "README_RU.md",
-    "AGENTS.md"
+    "AGENTS.md",
+    "CHANGELOG.md",
+    "LICENSE"
   ],
   "scripts": {
-    "test": "node --test test/*.test.mjs",
-    "check": "node --check src/*.js && npm test && npm run version:check",
-    "version:check": "bash .deploy/validate-versions.sh"
+    "bundle": "tsc -p tsconfig.json",
+    "test": "npm run bundle && node --test test/*.test.ts",
+    "version:check": "bash .deploy/validate-versions.sh",
+    "version:bump": "bash .deploy/bump-version.sh",
+    "check": "npm test && npm run version:check"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "typescript": "^5.9.3"
   }
 }

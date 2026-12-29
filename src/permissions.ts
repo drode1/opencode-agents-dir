@@ -1,15 +1,21 @@
-import { asStringArray } from "./frontmatter.js"
+import { asStringArray, type Metadata, type MetadataValue } from "./frontmatter.js"
 
-function rule(action, effect, resource = "*") {
+export interface PermissionRule {
+  action: string
+  resource: string
+  effect: string
+}
+
+function rule(action: string, effect: string, resource = "*"): PermissionRule {
   return { action, resource, effect }
 }
 
-const readOnlyMcpTools = {
+const readOnlyMcpTools: Record<string, string[]> = {
   "collab-mcp": ["get_*", "list_*", "search_*", "help"],
   "gitlab-mcp": ["get_*", "list_*", "search_*", "discover_tools", "mr_discussions", "health_check"],
 }
 
-const writeMcpTools = {
+const writeMcpTools: Record<string, string[]> = {
   "collab-mcp": ["add_comment", "get_task", "create_task", "update_task"],
   "gitlab-mcp": [
     "create_merge_request",
@@ -24,7 +30,7 @@ const writeMcpTools = {
   ],
 }
 
-function toolPermissions(metadata) {
+function toolPermissions(metadata: Metadata): PermissionRule[] {
   const tools = new Set(asStringArray(metadata.tools))
   const permissions = [rule("*", "deny"), rule("external_directory", "allow")]
   for (const tool of ["read", "grep", "glob", "time_list", "time_last", "execute"]) {
@@ -48,7 +54,7 @@ function toolPermissions(metadata) {
   return permissions
 }
 
-export function permissionsFor(metadata) {
+export function permissionsFor(metadata: Metadata): (MetadataValue | PermissionRule)[] | undefined {
   if (Array.isArray(metadata.permissions)) return metadata.permissions
   if (Array.isArray(metadata.tools) || Array.isArray(metadata.spawns)) return toolPermissions(metadata)
   return undefined

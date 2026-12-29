@@ -1,9 +1,20 @@
 import { readdir, readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
-import { asString, parseMarkdownDocument } from "./frontmatter.js"
+import { asString, parseMarkdownDocument, type MarkdownDocument } from "./frontmatter.js"
 
-async function markdownFiles(directory) {
+type Environment = Record<string, string | undefined>
+
+export interface DiscoveryOptions {
+  global?: boolean
+}
+
+export interface DiscoveryResult {
+  agents: Map<string, MarkdownDocument>
+  commands: Map<string, MarkdownDocument>
+}
+
+async function markdownFiles(directory: string): Promise<string[]> {
   try {
     const entries = await readdir(directory, { withFileTypes: true })
     return entries
@@ -15,11 +26,16 @@ async function markdownFiles(directory) {
   }
 }
 
-function unique(values) {
+function unique(values: string[]): string[] {
   return values.filter((value, index) => values.indexOf(value) === index)
 }
 
-export function sourceRoots(projectDirectory, homeDirectory = homedir(), environment = process.env, includeGlobal = true) {
+export function sourceRoots(
+  projectDirectory: string,
+  homeDirectory = homedir(),
+  environment: Environment = process.env,
+  includeGlobal = true,
+): string[] {
   const configDirectory = environment.XDG_CONFIG_HOME || join(homeDirectory, ".config")
   return unique([
     ...(includeGlobal ? [join(homeDirectory, ".agents"), join(configDirectory, ".agents")] : []),
@@ -27,8 +43,8 @@ export function sourceRoots(projectDirectory, homeDirectory = homedir(), environ
   ])
 }
 
-async function readDocuments(directory) {
-  const documents = []
+async function readDocuments(directory: string): Promise<MarkdownDocument[]> {
+  const documents: MarkdownDocument[] = []
   for (const file of await markdownFiles(directory)) {
     const path = join(directory, file)
     try {
@@ -41,26 +57,26 @@ async function readDocuments(directory) {
   return documents
 }
 
-async function readAgentDocuments(root) {
+async function readAgentDocuments(root: string): Promise<MarkdownDocument[]> {
   return readDocuments(join(root, "agents"))
 }
 
-async function readCommandDocuments(root) {
+async function readCommandDocuments(root: string): Promise<MarkdownDocument[]> {
   return readDocuments(join(root, "commands"))
 }
 
-function documentName(document) {
+function documentName(document: MarkdownDocument): string {
   return asString(document.metadata.name) || basename(document.source, ".md")
 }
 
 export async function loadAgentsAndCommands(
-  projectDirectory,
+  projectDirectory: string,
   homeDirectory = homedir(),
-  environment = process.env,
-  options = {},
-) {
-  const agents = new Map()
-  const commands = new Map()
+  environment: Environment = process.env,
+  options: DiscoveryOptions = {},
+): Promise<DiscoveryResult> {
+  const agents = new Map<string, MarkdownDocument>()
+  const commands = new Map<string, MarkdownDocument>()
   for (const root of sourceRoots(projectDirectory, homeDirectory, environment, options.global !== false)) {
     for (const document of await readAgentDocuments(root)) agents.set(documentName(document), document)
     for (const document of await readCommandDocuments(root)) {

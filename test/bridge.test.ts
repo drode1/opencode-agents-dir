@@ -3,10 +3,10 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
-import plugin, { applyAgent, commandText, concreteModel } from "../src/index.js"
-import { loadAgentsAndCommands } from "../src/discovery.js"
-import { parseFrontmatter, parseMarkdownDocument } from "../src/frontmatter.js"
-import { permissionsFor } from "../src/permissions.js"
+import plugin, { applyAgent, commandText, concreteModel } from "../dist/index.js"
+import { loadAgentsAndCommands } from "../dist/discovery.js"
+import { parseFrontmatter, parseMarkdownDocument } from "../dist/frontmatter.js"
+import { permissionsFor } from "../dist/permissions.js"
 
 test("parses Markdown frontmatter and keeps the body as the system prompt", () => {
   const document = parseMarkdownDocument([

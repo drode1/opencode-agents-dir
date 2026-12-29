@@ -1,0 +1,11 @@
+export type MetadataValue = string | number | boolean | null | MetadataValue[];
+export type Metadata = Record<string, MetadataValue>;
+export interface MarkdownDocument {
+    source: string;
+    metadata: Metadata;
+    body: string;
+}
+export declare function parseMarkdownDocument(content: string, source?: string): MarkdownDocument | undefined;
+export declare function parseFrontmatter(content: string): Metadata | undefined;
+export declare function asString(value: unknown): string | undefined;
+export declare function asStringArray(value: unknown): string[];
