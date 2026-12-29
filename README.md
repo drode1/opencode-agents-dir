@@ -2,6 +2,8 @@
 
 **English** | [Русский](README_RU.md)
 
+> **Disclaimer.** This is an independent plugin. It is not affiliated with, endorsed by or maintained by the OpenCode project or Anomaly.
+
 ## Why
 
 This plugin lets an existing `.agents` layout work in OpenCode without moving agent and command files. It keeps the project and global sources familiar while handing `model: "@role"` aliases to `opencode-roles` for concrete model selection.
