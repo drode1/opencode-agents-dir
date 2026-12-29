@@ -4,7 +4,17 @@
     {
       "path": "package.json",
       "field": "version"
+    },
+    {
+      "path": "package-lock.json",
+      "field": "version"
+    },
+    {
+      "path": "package-lock.json",
+      "field": "packages[\"\"].version"
     }
   ],
-  "artifacts": []
+  "artifacts": [
+    "dist"
+  ]
 }
