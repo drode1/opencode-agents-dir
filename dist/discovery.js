@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { asString, parseMarkdownDocument } from "./frontmatter.js";
 async function markdownFiles(directory) {
     try {
@@ -45,12 +45,36 @@ async function readAgentDocuments(root) {
 async function readCommandDocuments(root) {
     return readDocuments(join(root, "commands"));
 }
+async function readSkillDocuments(root) {
+    const directory = join(root, "skills");
+    let entries;
+    try {
+        entries = await readdir(directory, { withFileTypes: true });
+    }
+    catch {
+        return [];
+    }
+    const documents = [];
+    for (const entry of entries.filter((item) => item.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
+        const path = join(directory, entry.name, "SKILL.md");
+        try {
+            const document = parseMarkdownDocument(await readFile(path, "utf8"), path);
+            if (document)
+                documents.push(document);
+        }
+        catch {
+            // A deleted or unreadable file must not stop the other sources.
+        }
+    }
+    return documents;
+}
 function documentName(document) {
     return asString(document.metadata.name) || basename(document.source, ".md");
 }
 export async function loadAgentsAndCommands(projectDirectory, homeDirectory = homedir(), environment = process.env, options = {}) {
     const agents = new Map();
     const commands = new Map();
+    const skills = new Map();
     for (const root of sourceRoots(projectDirectory, homeDirectory, environment, options.global !== false)) {
         for (const document of await readAgentDocuments(root))
             agents.set(documentName(document), document);
@@ -58,6 +82,10 @@ export async function loadAgentsAndCommands(projectDirectory, homeDirectory = ho
             const name = asString(document.metadata.name) || basename(document.source, ".md");
             commands.set(name, document);
         }
+        for (const document of await readSkillDocuments(root)) {
+            const id = asString(document.metadata.name) || basename(dirname(document.source));
+            skills.set(id, document);
+        }
     }
-    return { agents, commands };
+    return { agents, commands, skills };
 }

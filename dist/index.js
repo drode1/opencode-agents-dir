@@ -45,6 +45,9 @@ function applyAgent(agent, document, name) {
 function commandText(document, argumentsText) {
     return document.body.replaceAll("$ARGUMENTS", argumentsText);
 }
+function skillName(document, id) {
+    return asString(document.metadata.name) || id;
+}
 function isRecord(value) {
     return typeof value === "object" && value !== null;
 }
@@ -66,7 +69,7 @@ export { applyAgent, commandText, concreteModel };
 export default {
     id: "agents-dir",
     async setup(ctx) {
-        const { agents, commands } = await loadAgentsAndCommands(ctx.location.directory, undefined, undefined, ctx.options);
+        const { agents, commands, skills } = await loadAgentsAndCommands(ctx.location.directory, undefined, undefined, ctx.options);
         const agentRegistration = await ctx.agent.transform((editor) => {
             for (const [name, document] of agents) {
                 // Native .opencode agents already exist in the editor and take precedence.
@@ -96,7 +99,17 @@ export default {
                 });
             }
         });
+        const skillRegistration = await ctx.skill.transform((editor) => {
+            for (const [id, document] of skills) {
+                if (editor.get(id))
+                    continue;
+                const name = skillName(document, id);
+                const description = asString(document.metadata.description) || name;
+                editor.add({ id, name, description, path: document.source, content: document.body });
+            }
+        });
         return async () => {
+            await skillRegistration?.dispose?.();
             await commandRegistration?.dispose?.();
             await agentRegistration?.dispose?.();
         };

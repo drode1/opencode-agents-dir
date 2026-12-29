@@ -47,12 +47,15 @@ test("project sources override global .agents sources", async () => {
     await mkdir(join(config, ".agents", "agents"), { recursive: true })
     await mkdir(join(project, ".agents", "agents"), { recursive: true })
     await mkdir(join(project, ".agents", "commands"), { recursive: true })
+    await mkdir(join(project, ".agents", "skills", "review"), { recursive: true })
     await writeFile(join(config, ".agents", "agents", "reviewer.md"), "---\nname: reviewer\nmodel: '@light'\n---\nglobal")
     await writeFile(join(project, ".agents", "agents", "reviewer.md"), "---\nname: reviewer\nmodel: '@review'\n---\nproject")
     await writeFile(join(project, ".agents", "commands", "check.md"), "---\nname: check\ndescription: Check\n---\nRun $ARGUMENTS")
+    await writeFile(join(project, ".agents", "skills", "review", "SKILL.md"), "---\nname: review\ndescription: Review skill\n---\nUse this skill")
     const loaded = await loadAgentsAndCommands(project, home, { XDG_CONFIG_HOME: config })
     assert.equal(loaded.agents.get("reviewer").body, "project")
     assert.equal(loaded.commands.get("check").body, "Run $ARGUMENTS")
+    assert.equal(loaded.skills.get("review").body, "Use this skill")
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -96,12 +99,15 @@ test("registers .agents agents and commands through the OpenCode plugin API", as
   const calls = []
   const addedAgents = []
   const addedCommands = []
+  const addedSkills = []
   const registrations = []
   try {
     await mkdir(join(root, ".agents", "agents"), { recursive: true })
     await mkdir(join(root, ".agents", "commands"), { recursive: true })
+    await mkdir(join(root, ".agents", "skills", "review"), { recursive: true })
     await writeFile(join(root, ".agents", "agents", "reviewer.md"), "---\nname: reviewer\nmodel: '@review'\n---\nReview")
     await writeFile(join(root, ".agents", "commands", "check.md"), "---\nname: check\n---\nRun $ARGUMENTS")
+    await writeFile(join(root, ".agents", "skills", "review", "SKILL.md"), "---\nname: review\ndescription: Review skill\n---\nUse this skill")
     const cleanup = await plugin.setup({
       location: { directory: root },
       options: { global: false },
@@ -129,6 +135,12 @@ test("registers .agents agents and commands through the OpenCode plugin API", as
           return registration
         },
       },
+      skill: {
+        transform: async (callback) => {
+          callback({ get: () => undefined, add: (skill) => addedSkills.push(skill) })
+          return { dispose: async () => registrations.push("skill") }
+        },
+      },
       session: {
         prompt: async (input) => calls.push(input),
       },
@@ -151,8 +163,15 @@ test("registers .agents agents and commands through the OpenCode plugin API", as
       sessionID: "ses_1",
       delivery: "steer",
     }])
+    assert.deepEqual(addedSkills, [{
+      id: "review",
+      name: "review",
+      description: "Review skill",
+      path: join(root, ".agents", "skills", "review", "SKILL.md"),
+      content: "Use this skill",
+    }])
     await cleanup()
-    assert.deepEqual(registrations.slice(-2), ["command", "agent"])
+    assert.deepEqual(registrations.slice(-3), ["skill", "command", "agent"])
   } finally {
     await rm(root, { recursive: true, force: true })
   }

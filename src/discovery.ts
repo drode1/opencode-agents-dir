@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises"
 import { homedir } from "node:os"
-import { basename, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { asString, parseMarkdownDocument, type MarkdownDocument } from "./frontmatter.js"
 
 type Environment = Record<string, string | undefined>
@@ -12,6 +12,7 @@ export interface DiscoveryOptions {
 export interface DiscoveryResult {
   agents: Map<string, MarkdownDocument>
   commands: Map<string, MarkdownDocument>
+  skills: Map<string, MarkdownDocument>
 }
 
 async function markdownFiles(directory: string): Promise<string[]> {
@@ -65,6 +66,27 @@ async function readCommandDocuments(root: string): Promise<MarkdownDocument[]> {
   return readDocuments(join(root, "commands"))
 }
 
+async function readSkillDocuments(root: string): Promise<MarkdownDocument[]> {
+  const directory = join(root, "skills")
+  let entries
+  try {
+    entries = await readdir(directory, { withFileTypes: true })
+  } catch {
+    return []
+  }
+  const documents: MarkdownDocument[] = []
+  for (const entry of entries.filter((item) => item.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
+    const path = join(directory, entry.name, "SKILL.md")
+    try {
+      const document = parseMarkdownDocument(await readFile(path, "utf8"), path)
+      if (document) documents.push(document)
+    } catch {
+      // A deleted or unreadable file must not stop the other sources.
+    }
+  }
+  return documents
+}
+
 function documentName(document: MarkdownDocument): string {
   return asString(document.metadata.name) || basename(document.source, ".md")
 }
@@ -77,12 +99,17 @@ export async function loadAgentsAndCommands(
 ): Promise<DiscoveryResult> {
   const agents = new Map<string, MarkdownDocument>()
   const commands = new Map<string, MarkdownDocument>()
+  const skills = new Map<string, MarkdownDocument>()
   for (const root of sourceRoots(projectDirectory, homeDirectory, environment, options.global !== false)) {
     for (const document of await readAgentDocuments(root)) agents.set(documentName(document), document)
     for (const document of await readCommandDocuments(root)) {
       const name = asString(document.metadata.name) || basename(document.source, ".md")
       commands.set(name, document)
     }
+    for (const document of await readSkillDocuments(root)) {
+      const id = asString(document.metadata.name) || basename(dirname(document.source))
+      skills.set(id, document)
+    }
   }
-  return { agents, commands }
+  return { agents, commands, skills }
 }

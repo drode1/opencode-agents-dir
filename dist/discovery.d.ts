@@ -6,6 +6,7 @@ export interface DiscoveryOptions {
 export interface DiscoveryResult {
     agents: Map<string, MarkdownDocument>;
     commands: Map<string, MarkdownDocument>;
+    skills: Map<string, MarkdownDocument>;
 }
 export declare function sourceRoots(projectDirectory: string, homeDirectory?: string, environment?: Environment, includeGlobal?: boolean): string[];
 export declare function loadAgentsAndCommands(projectDirectory: string, homeDirectory?: string, environment?: Environment, options?: DiscoveryOptions): Promise<DiscoveryResult>;

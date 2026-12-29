@@ -33,6 +33,14 @@ export interface Command {
     description?: string;
     execute(input: CommandExecutionInput): Promise<void>;
 }
+export interface SkillInfo {
+    id: string;
+    name: string;
+    description: string;
+    path: string;
+    content: string;
+    [key: string]: unknown;
+}
 export interface Registration {
     dispose?: () => void | Promise<void>;
 }
@@ -42,6 +50,10 @@ interface AgentEditor {
 }
 interface CommandEditor {
     add(command: Command): void;
+}
+interface SkillEditor {
+    get(id: string): SkillInfo | undefined;
+    add(skill: SkillInfo): void;
 }
 interface PluginContext {
     location: {
@@ -54,6 +66,9 @@ interface PluginContext {
     command: {
         list(): Promise<unknown>;
         transform(update: (editor: CommandEditor) => void): Promise<Registration | undefined>;
+    };
+    skill: {
+        transform(update: (editor: SkillEditor) => void): Promise<Registration | undefined>;
     };
     session: {
         prompt(input: PromptInput & {

@@ -40,6 +40,15 @@ export interface Command {
   execute(input: CommandExecutionInput): Promise<void>
 }
 
+export interface SkillInfo {
+  id: string
+  name: string
+  description: string
+  path: string
+  content: string
+  [key: string]: unknown
+}
+
 export interface Registration {
   dispose?: () => void | Promise<void>
 }
@@ -53,6 +62,11 @@ interface CommandEditor {
   add(command: Command): void
 }
 
+interface SkillEditor {
+  get(id: string): SkillInfo | undefined
+  add(skill: SkillInfo): void
+}
+
 interface PluginContext {
   location: { directory: string }
   options?: DiscoveryOptions
@@ -62,6 +76,9 @@ interface PluginContext {
   command: {
     list(): Promise<unknown>
     transform(update: (editor: CommandEditor) => void): Promise<Registration | undefined>
+  }
+  skill: {
+    transform(update: (editor: SkillEditor) => void): Promise<Registration | undefined>
   }
   session: {
     prompt(input: PromptInput & { sessionID: string }): Promise<unknown>
@@ -107,6 +124,10 @@ function commandText(document: Pick<MarkdownDocument, "body">, argumentsText: st
   return document.body.replaceAll("$ARGUMENTS", argumentsText)
 }
 
+function skillName(document: MarkdownDocument, id: string): string {
+  return asString(document.metadata.name) || id
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null
 }
@@ -131,7 +152,7 @@ export { applyAgent, commandText, concreteModel }
 export default {
   id: "agents-dir",
   async setup(ctx: PluginContext): Promise<() => Promise<void>> {
-    const { agents, commands } = await loadAgentsAndCommands(
+    const { agents, commands, skills } = await loadAgentsAndCommands(
       ctx.location.directory,
       undefined,
       undefined,
@@ -163,7 +184,16 @@ export default {
         })
       }
     })
+    const skillRegistration = await ctx.skill.transform((editor) => {
+      for (const [id, document] of skills) {
+        if (editor.get(id)) continue
+        const name = skillName(document, id)
+        const description = asString(document.metadata.description) || name
+        editor.add({ id, name, description, path: document.source, content: document.body })
+      }
+    })
     return async () => {
+      await skillRegistration?.dispose?.()
       await commandRegistration?.dispose?.()
       await agentRegistration?.dispose?.()
     }
