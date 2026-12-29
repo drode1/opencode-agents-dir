@@ -52,7 +52,7 @@ model: "@review"
 
 The bridge omits an `@role` alias from the native model field until `opencode-roles` resolves it. Without `opencode-roles`, that agent uses OpenCode's default model.
 
-The public mirror is [github.com/drode1/opencode-agents-dir](https://github.com/drode1/opencode-agents-dir). The source repository is `https://github.com/drode1/opencode-agents-dir`.
+The public repository is [github.com/drode1/opencode-agents-dir](https://github.com/drode1/opencode-agents-dir).
 
 ## What it loads
 

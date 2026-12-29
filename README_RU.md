@@ -52,7 +52,7 @@ model: "@review"
 
 Bridge убирает alias `@role` из нативного поля модели до разрешения `opencode-roles`. Без `opencode-roles` агент использует модель OpenCode по умолчанию.
 
-Публичное зеркало: [github.com/drode1/opencode-agents-dir](https://github.com/drode1/opencode-agents-dir). Исходный репозиторий: `https://github.com/drode1/opencode-agents-dir`.
+Публичный репозиторий: [github.com/drode1/opencode-agents-dir](https://github.com/drode1/opencode-agents-dir).
 
 ## Что загружается
 
