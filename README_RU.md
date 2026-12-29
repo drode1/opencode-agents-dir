@@ -29,7 +29,7 @@
 
 ```json
 {
-  "package": "/Users/remezov/Documents/projects/personal-dev/opencode/plugins/opencode-agents-dir"
+  "package": "/path/to/opencode-agents-dir"
 }
 ```
 

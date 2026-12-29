@@ -29,7 +29,7 @@ Add the plugin to the global `~/.config/opencode/opencode.json` `plugins` list. 
 
 ```json
 {
-  "package": "/Users/remezov/Documents/projects/personal-dev/opencode/plugins/opencode-agents-dir"
+  "package": "/path/to/opencode-agents-dir"
 }
 ```
 
