@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Reserved for changes after the first public release.
+- Fixed version validation on branch pushes so `main` is not interpreted as a release tag.
 
 ## [0.1.0] - 2026-12-29
 
