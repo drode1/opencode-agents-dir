@@ -26,7 +26,7 @@
 Склонируйте тег выпуска:
 
 ```bash
-git clone --branch v0.1.0 --depth 1 git@github.com:drode1/opencode-agents-dir.git
+git clone --branch v1.0.0 --depth 1 git@github.com:drode1/opencode-agents-dir.git
 ```
 
 Добавьте checkout в список `plugins` глобального `~/.config/opencode/opencode.json`:
