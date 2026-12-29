@@ -62,10 +62,22 @@ function splitInline(value: string): string[] {
   return result
 }
 
+// Supports the block scalars used for long descriptions: ">" and "|" with optional chomping.
+function blockScalar(style: string, lines: string[]): string {
+  const indent = Math.min(...lines.filter((line) => line.trim()).map((line) => line.search(/\S/)))
+  const content = lines.map((line) => line.slice(indent).trimEnd()).join("\n").replace(/\n+$/, "")
+  const text = style.startsWith(">")
+    ? content.replace(/([^\n])\n(\n*)(?=[^\n])/g, (_, char: string, breaks: string) => char + (breaks || " "))
+    : content
+  return style.endsWith("-") || !text ? text : `${text}\n`
+}
+
 function parseHeader(header: string): Metadata {
   const result: Metadata = {}
+  const lines = header.split(/\r?\n/)
   let currentKey: string | undefined
-  for (const rawLine of header.split(/\r?\n/)) {
+  for (let index = 0; index < lines.length; index += 1) {
+    const rawLine = lines[index]
     if (!rawLine.trim() || rawLine.trim().startsWith("#")) continue
     const list = /^\s*-\s+(.*)$/.exec(rawLine)
     if (list && currentKey) {
@@ -73,9 +85,24 @@ function parseHeader(header: string): Metadata {
       ;(result[currentKey] as MetadataValue[]).push(scalar(list[1]))
       continue
     }
+    const autoinvoke = /^\s+["']?opencode\/autoinvoke["']?\s*:\s*(.*?)\s*$/.exec(rawLine)
+    if (autoinvoke && currentKey === "metadata") {
+      result["opencode/autoinvoke"] = scalar(autoinvoke[1])
+      continue
+    }
     const field = /^([A-Za-z0-9_-]+)\s*:\s*(.*?)\s*$/.exec(rawLine)
     if (!field) continue
     currentKey = field[1]
+    const style = stripComment(field[2])
+    if (/^[>|][+-]?$/.test(style)) {
+      const block: string[] = []
+      while (index + 1 < lines.length && (!lines[index + 1].trim() || /^\s/.test(lines[index + 1]))) {
+        index += 1
+        block.push(lines[index])
+      }
+      result[currentKey] = blockScalar(style, block)
+      continue
+    }
     result[currentKey] = field[2] ? scalar(field[2]) : []
   }
   return result

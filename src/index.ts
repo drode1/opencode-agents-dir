@@ -44,6 +44,7 @@ export interface SkillInfo {
   id: string
   name: string
   description: string
+  autoinvoke?: boolean
   path: string
   content: string
   [key: string]: unknown
@@ -128,6 +129,12 @@ function skillName(document: MarkdownDocument, id: string): string {
   return asString(document.metadata.name) || id
 }
 
+function skillAutoinvoke(document: MarkdownDocument): boolean | undefined {
+  const autoinvoke = document.metadata["opencode/autoinvoke"]
+  if (typeof autoinvoke === "boolean") return autoinvoke
+  return document.metadata["disable-model-invocation"] === true ? false : undefined
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null
 }
@@ -189,7 +196,15 @@ export default {
         if (editor.get(id)) continue
         const name = skillName(document, id)
         const description = asString(document.metadata.description) || name
-        editor.add({ id, name, description, path: document.source, content: document.body })
+        const autoinvoke = skillAutoinvoke(document)
+        editor.add({
+          id,
+          name,
+          description,
+          ...(autoinvoke === undefined ? {} : { autoinvoke }),
+          path: document.source,
+          content: document.body,
+        })
       }
     })
     return async () => {

@@ -2,7 +2,12 @@
 
 ## [Unreleased]
 
-- Reserved for changes after the 1.0.0 release.
+- Reserved for changes after the 1.0.1 release.
+
+## [1.0.1] - 2026-12-29
+
+- Kept `disable-model-invocation` and `metadata.opencode/autoinvoke` for skills, so skills hidden from the model stay hidden.
+- Fixed multi-line `>` and `|` descriptions, which were replaced with the block marker.
 
 ## [1.0.0] - 2026-12-29
 

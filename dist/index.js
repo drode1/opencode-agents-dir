@@ -48,6 +48,12 @@ function commandText(document, argumentsText) {
 function skillName(document, id) {
     return asString(document.metadata.name) || id;
 }
+function skillAutoinvoke(document) {
+    const autoinvoke = document.metadata["opencode/autoinvoke"];
+    if (typeof autoinvoke === "boolean")
+        return autoinvoke;
+    return document.metadata["disable-model-invocation"] === true ? false : undefined;
+}
 function isRecord(value) {
     return typeof value === "object" && value !== null;
 }
@@ -105,7 +111,15 @@ export default {
                     continue;
                 const name = skillName(document, id);
                 const description = asString(document.metadata.description) || name;
-                editor.add({ id, name, description, path: document.source, content: document.body });
+                const autoinvoke = skillAutoinvoke(document);
+                editor.add({
+                    id,
+                    name,
+                    description,
+                    ...(autoinvoke === undefined ? {} : { autoinvoke }),
+                    path: document.source,
+                    content: document.body,
+                });
             }
         });
         return async () => {

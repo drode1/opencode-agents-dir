@@ -26,7 +26,7 @@ Release packages and immutable tags are published in [GitHub Releases](https://g
 Clone a release tag:
 
 ```bash
-git clone --branch v1.0.0 --depth 1 git@github.com:drode1/opencode-agents-dir.git
+git clone --branch v1.0.1 --depth 1 git@github.com:drode1/opencode-agents-dir.git
 ```
 
 Add the checkout to the global `~/.config/opencode/opencode.json` `plugins` list:

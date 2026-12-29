@@ -38,6 +38,46 @@ test("parses Markdown frontmatter and keeps the body as the system prompt", () =
   assert.deepEqual(parseFrontmatter("no frontmatter"), undefined)
 })
 
+test("parses block scalar descriptions", () => {
+  const parse = (style) => parseFrontmatter(`---\ndescription: ${style}\n  First line\n  second: line\n\n  Next\nname: demo\n---\n`)
+  assert.deepEqual(parse(">"), { description: "First line second: line\nNext\n", name: "demo" })
+  assert.deepEqual(parse(">-"), { description: "First line second: line\nNext", name: "demo" })
+  assert.deepEqual(parse("|"), { description: "First line\nsecond: line\n\nNext\n", name: "demo" })
+})
+
+test("keeps skills hidden from automatic invocation", async () => {
+  const root = await mkdtemp(join(tmpdir(), "opencode-agents-dir-autoinvoke-"))
+  const headers = {
+    disabled: "disable-model-invocation: true",
+    metadata: "metadata:\n  opencode/autoinvoke: false",
+    override: "disable-model-invocation: true\nmetadata:\n  opencode/autoinvoke: true",
+    plain: "license: MIT",
+  }
+  const skills = {}
+  const empty = { list: async () => [], transform: async () => undefined }
+  try {
+    for (const [name, header] of Object.entries(headers)) {
+      await mkdir(join(root, ".agents", "skills", name), { recursive: true })
+      await writeFile(join(root, ".agents", "skills", name, "SKILL.md"), `---\nname: ${name}\n${header}\n---\nBody`)
+    }
+    await plugin.setup({
+      location: { directory: root },
+      options: { global: false },
+      agent: empty,
+      command: empty,
+      session: {},
+      skill: {
+        transform: async (callback) => {
+          callback({ get: () => undefined, add: (skill) => (skills[skill.name] = skill.autoinvoke) })
+        },
+      },
+    })
+    assert.deepEqual(skills, { disabled: false, metadata: false, override: true, plain: undefined })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test("project sources override global .agents sources", async () => {
   const root = await mkdtemp(join(tmpdir(), "opencode-agents-dir-"))
   const home = join(root, "home")

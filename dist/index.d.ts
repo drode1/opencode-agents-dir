@@ -37,6 +37,7 @@ export interface SkillInfo {
     id: string;
     name: string;
     description: string;
+    autoinvoke?: boolean;
     path: string;
     content: string;
     [key: string]: unknown;
