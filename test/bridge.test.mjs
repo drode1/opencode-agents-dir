@@ -1,0 +1,159 @@
+import { strict as assert } from "node:assert"
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import test from "node:test"
+import plugin, { applyAgent, commandText, concreteModel } from "../src/index.js"
+import { loadAgentsAndCommands } from "../src/discovery.js"
+import { parseFrontmatter, parseMarkdownDocument } from "../src/frontmatter.js"
+import { permissionsFor } from "../src/permissions.js"
+
+test("parses Markdown frontmatter and keeps the body as the system prompt", () => {
+  const document = parseMarkdownDocument([
+    "---",
+    "name: reviewer",
+    'description: "Review: carefully"',
+    "model: '@review'",
+    "mode: subagent",
+    "tools:",
+    "  - read",
+    "  - task",
+    "spawns:",
+    "  - child-agent",
+    "---",
+    "# Review",
+    "",
+    "Inspect the patch.",
+  ].join("\n"), "/project/.agents/agents/reviewer.md")
+
+  assert.deepEqual(document.metadata, {
+    name: "reviewer",
+    description: "Review: carefully",
+    model: "@review",
+    mode: "subagent",
+    tools: ["read", "task"],
+    spawns: ["child-agent"],
+  })
+  assert.equal(document.body, "# Review\n\nInspect the patch.")
+  assert.deepEqual(parseFrontmatter("no frontmatter"), undefined)
+})
+
+test("project sources override global .agents sources", async () => {
+  const root = await mkdtemp(join(tmpdir(), "opencode-agents-dir-"))
+  const home = join(root, "home")
+  const config = join(home, ".config")
+  const project = join(root, "project")
+  try {
+    await mkdir(join(config, ".agents", "agents"), { recursive: true })
+    await mkdir(join(project, ".agents", "agents"), { recursive: true })
+    await mkdir(join(project, ".agents", "commands"), { recursive: true })
+    await writeFile(join(config, ".agents", "agents", "reviewer.md"), "---\nname: reviewer\nmodel: '@light'\n---\nglobal")
+    await writeFile(join(project, ".agents", "agents", "reviewer.md"), "---\nname: reviewer\nmodel: '@review'\n---\nproject")
+    await writeFile(join(project, ".agents", "commands", "check.md"), "---\nname: check\ndescription: Check\n---\nRun $ARGUMENTS")
+    const loaded = await loadAgentsAndCommands(project, home, { XDG_CONFIG_HOME: config })
+    assert.equal(loaded.agents.get("reviewer").body, "project")
+    assert.equal(loaded.commands.get("check").body, "Run $ARGUMENTS")
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("ignores AGENTS.md at the root of every .agents source", async () => {
+  const root = await mkdtemp(join(tmpdir(), "opencode-agents-dir-root-"))
+  const home = join(root, "home")
+  const config = join(home, ".config")
+  const project = join(root, "project")
+  try {
+    for (const source of [join(home, ".agents"), join(config, ".agents"), join(project, ".agents")]) {
+      await mkdir(join(source, "agents"), { recursive: true })
+      await writeFile(join(source, "AGENTS.md"), "---\ndescription: Shared instructions\n---\nNot an agent")
+    }
+    await writeFile(join(project, ".agents", "agents", "reviewer.md"), "---\nname: reviewer\n---\nReview")
+    const loaded = await loadAgentsAndCommands(project, home, { XDG_CONFIG_HOME: config })
+    assert.deepEqual([...loaded.agents.keys()], ["reviewer"])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("converts tools and concrete model metadata into native agent fields", () => {
+  const agent = {}
+  applyAgent(agent, {
+    metadata: { mode: "subagent", model: "anthropic/claude-sonnet#low", tools: ["read", "write"] },
+    body: "Instructions",
+  }, "reviewer")
+  assert.deepEqual(agent.model, { providerID: "anthropic", id: "claude-sonnet", variant: "low" })
+  assert.equal(agent.system, "Instructions")
+  assert.equal(agent.mode, "subagent")
+  assert.equal(agent.permissions[0].effect, "deny")
+  assert.equal(agent.permissions.some((item) => item.action === "edit" && item.effect === "allow"), true)
+  assert.equal(concreteModel("@review"), undefined)
+  assert.equal(commandText({ body: "Review $ARGUMENTS" }, "the diff"), "Review the diff")
+})
+
+test("registers .agents agents and commands through the OpenCode plugin API", async () => {
+  const root = await mkdtemp(join(tmpdir(), "opencode-agents-dir-plugin-"))
+  const calls = []
+  const addedAgents = []
+  const addedCommands = []
+  const registrations = []
+  try {
+    await mkdir(join(root, ".agents", "agents"), { recursive: true })
+    await mkdir(join(root, ".agents", "commands"), { recursive: true })
+    await writeFile(join(root, ".agents", "agents", "reviewer.md"), "---\nname: reviewer\nmodel: '@review'\n---\nReview")
+    await writeFile(join(root, ".agents", "commands", "check.md"), "---\nname: check\n---\nRun $ARGUMENTS")
+    const cleanup = await plugin.setup({
+      location: { directory: root },
+      options: { global: false },
+      agent: {
+        transform: async (callback) => {
+          callback({
+            get: () => undefined,
+            update: (name, update) => {
+              const agent = { id: name }
+              update(agent)
+              addedAgents.push(agent)
+            },
+          })
+          const registration = { dispose: async () => registrations.push("agent") }
+          registrations.push(registration)
+          return registration
+        },
+      },
+      command: {
+        list: async () => ({ data: [] }),
+        transform: async (callback) => {
+          callback({ add: (command) => addedCommands.push(command) })
+          const registration = { dispose: async () => registrations.push("command") }
+          registrations.push(registration)
+          return registration
+        },
+      },
+      session: {
+        prompt: async (input) => calls.push(input),
+      },
+    })
+    assert.deepEqual(addedAgents, [{
+      id: "reviewer",
+      name: "reviewer",
+      mode: "subagent",
+      system: "Review",
+      model: undefined,
+    }])
+    await addedCommands[0].execute({
+      sessionID: "ses_1",
+      prompt: { text: "the diff", attachments: ["file"] },
+      delivery: "steer",
+    })
+    assert.deepEqual(calls, [{
+      text: "Run the diff",
+      attachments: ["file"],
+      sessionID: "ses_1",
+      delivery: "steer",
+    }])
+    await cleanup()
+    assert.deepEqual(registrations.slice(-2), ["command", "agent"])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
