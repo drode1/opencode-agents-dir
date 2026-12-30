@@ -108,7 +108,7 @@ async function invokeSidecar(content: string, source: string): Promise<SidecarRe
   })
 }
 
-export type MetadataValue = string | number | boolean | null | MetadataValue[]
+export type MetadataValue = string | number | boolean | null | MetadataValue[] | { [key: string]: MetadataValue }
 export type Metadata = Record<string, MetadataValue>
 
 export interface MarkdownDocument {

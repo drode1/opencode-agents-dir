@@ -94,6 +94,19 @@ fn value_json(value: &MetadataValue) -> String {
             output.push(']');
             output
         }
+        MetadataValue::Object(values) => {
+            let mut output = String::from("{");
+            for (index, (key, value)) in values.iter().enumerate() {
+                if index > 0 {
+                    output.push(',');
+                }
+                output.push_str(&json_string(key));
+                output.push(':');
+                output.push_str(&value_json(value));
+            }
+            output.push('}');
+            output
+        }
     }
 }
 

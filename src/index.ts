@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process"
 import { loadAgentsAndCommands, type DiscoveryOptions } from "./discovery.js"
 import { asString, type MarkdownDocument } from "./frontmatter.js"
 import type { McpServerConfig } from "./mcp.js"
@@ -77,6 +78,18 @@ interface McpEditor {
   remove(name: string): void
 }
 
+interface Session {
+  create?(input: {
+    parentID?: string
+    title?: string
+    agent?: string
+    model?: ConcreteModel
+  }): Promise<{ id: string }>
+  switchAgent?(input: { sessionID: string; agent: string }): Promise<unknown>
+  switchModel?(input: { sessionID: string; model: ConcreteModel }): Promise<unknown>
+  prompt(input: PromptInput & { sessionID: string }): Promise<unknown>
+}
+
 interface PluginContext {
   location: { directory: string }
   options?: DiscoveryOptions
@@ -94,9 +107,7 @@ interface PluginContext {
     transform(update: (editor: McpEditor) => void): Promise<Registration | undefined>
     reload?(): Promise<void>
   }
-  session: {
-    prompt(input: PromptInput & { sessionID: string }): Promise<unknown>
-  }
+  session: Session
 }
 
 function concreteModel(value: unknown): ConcreteModel | undefined {
@@ -132,20 +143,107 @@ function applyAgent(agent: NativeAgent, document: MarkdownDocument, name: string
   if (typeof steps === "number" && Number.isInteger(steps) && steps > 0) agent.steps = steps
   const color = asString(metadata.color)
   if (color) agent.color = color
+  const request = metadata.request
+  if (isRecord(request)) {
+    const current = isRecord(agent.request) ? agent.request : {}
+    const next: Record<string, unknown> = { ...current, ...request }
+    if (isRecord(request.headers)) {
+      next.headers = { ...(isRecord(current.headers) ? current.headers : {}), ...request.headers }
+    }
+    if (isRecord(request.body)) {
+      next.body = { ...(isRecord(current.body) ? current.body : {}), ...request.body }
+    }
+    agent.request = next
+  }
+}
+
+const argumentPlaceholder = /\$([1-9]\d*)/g
+const argumentReference = /\$(?:ARGUMENTS|([1-9]\d*))/g
+const shellBlock = /!`([^`]+)`/g
+const argumentToken = /\[Image\s+\d+\]|(?<!\S)"[^"]*"(?!\S)|(?<!\S)'[^']*'(?!\S)|\S+/gi
+const quotedArgument = /^(["'])([^]*)\1$/
+
+function parseArguments(input: string): string[] {
+  return (input.match(argumentToken) ?? []).map((argument) => argument.replace(quotedArgument, "$2"))
+}
+
+function lastPlaceholder(template: string): number {
+  const placeholders = template.match(argumentPlaceholder) ?? []
+  return Math.max(0, ...placeholders.map((item) => Number(item.slice(1))))
+}
+
+function substituteArguments(template: string, input: string, args: string[], last: number): string {
+  return template.replace(argumentReference, (match, index: string | undefined) => {
+    if (match === "$ARGUMENTS") return input
+    const position = Number(index)
+    const argumentIndex = position - 1
+    if (argumentIndex >= args.length) return ""
+    if (position === last) return args.slice(argumentIndex).join(" ")
+    return args[argumentIndex]
+  })
 }
 
 function commandText(document: Pick<MarkdownDocument, "body">, argumentsText: string): string {
-  return document.body.replaceAll("$ARGUMENTS", argumentsText)
+  const args = parseArguments(argumentsText)
+  const last = lastPlaceholder(document.body)
+  const withArguments = substituteArguments(document.body, argumentsText, args, last)
+  return last === 0 && !document.body.includes("$ARGUMENTS") && argumentsText.trim()
+    ? `${withArguments}\n\n${argumentsText}`.trim()
+    : withArguments.trim()
+}
+
+async function runShell(source: string, cwd: string): Promise<string> {
+  const shell = process.env.SHELL || (process.platform === "win32" ? process.env.ComSpec || "cmd.exe" : "/bin/sh")
+  const args = process.platform === "win32" ? ["/d", "/s", "/c", source] : ["-c", source]
+  return await new Promise<string>((resolve, reject) => {
+    const child = spawn(shell, args, { cwd, stdio: ["ignore", "pipe", "pipe"] })
+    let output = ""
+    child.stdout.setEncoding("utf8")
+    child.stderr.setEncoding("utf8")
+    child.stdout.on("data", (chunk: string) => (output += chunk))
+    child.stderr.on("data", (chunk: string) => (output += chunk))
+    child.on("error", (error) => reject(error))
+    child.on("close", (code) => {
+      if (code === 0) resolve(output)
+      else reject(new Error(`Shell interpolation failed for ${JSON.stringify(source)}: exit ${code}`))
+    })
+  })
+}
+
+async function evaluateCommandTemplate(template: string, input: string, cwd: string): Promise<string> {
+  const args = parseArguments(input)
+  const last = lastPlaceholder(template)
+  const blocks = [...template.matchAll(shellBlock)]
+  const sources = blocks.map((match) => substituteArguments(match[1] ?? "", input, args, last))
+  const outputs = await Promise.all(sources.map((source) => runShell(source, cwd)))
+  const parts = template.split(shellBlock)
+  const withArguments = parts
+    .map((part, index) => (index % 2 === 1 ? (outputs[(index - 1) / 2] ?? "") : substituteArguments(part, input, args, last)))
+    .join("")
+  return last === 0 && !template.includes("$ARGUMENTS") && input.trim()
+    ? `${withArguments}\n\n${input}`.trim()
+    : withArguments.trim()
 }
 
 function skillName(document: MarkdownDocument, id: string): string {
   return asString(document.metadata.name) || id
 }
 
+function booleanValue(value: unknown): boolean | undefined {
+  if (typeof value === "boolean") return value
+  if (typeof value === "number") return value === 1 ? true : value === 0 ? false : undefined
+  if (typeof value !== "string") return undefined
+  const normalized = value.trim().toLowerCase()
+  if (["true", "yes", "on", "1"].includes(normalized)) return true
+  if (["false", "no", "off", "0"].includes(normalized)) return false
+  return undefined
+}
+
 function skillAutoinvoke(document: MarkdownDocument): boolean | undefined {
-  const autoinvoke = document.metadata["opencode/autoinvoke"]
-  if (typeof autoinvoke === "boolean") return autoinvoke
-  return document.metadata["disable-model-invocation"] === true ? false : undefined
+  const nested = isRecord(document.metadata.metadata) ? document.metadata.metadata : undefined
+  const autoinvoke = booleanValue(document.metadata["opencode/autoinvoke"] ?? nested?.["opencode/autoinvoke"])
+  if (autoinvoke !== undefined) return autoinvoke
+  return booleanValue(document.metadata["disable-model-invocation"]) === true ? false : undefined
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -167,7 +265,7 @@ async function existingCommandNames(ctx: PluginContext): Promise<Set<string>> {
   }
 }
 
-export { applyAgent, commandText, concreteModel }
+export { applyAgent, commandText, concreteModel, evaluateCommandTemplate }
 
 export default {
   id: "agents-dir",
@@ -201,10 +299,36 @@ export default {
           name,
           description: asString(document.metadata.description),
           async execute({ sessionID, prompt, delivery }) {
+            const input = prompt.text ?? ""
+            const text = await evaluateCommandTemplate(document.body, input, ctx.location.directory)
+            const metadata = document.metadata
+            const agent = asString(metadata.agent)
+            const model = concreteModel(metadata.model)
+            const subagent = booleanValue(metadata.subagent) === true || booleanValue(metadata.subtask) === true
+            if (subagent) {
+              if (!ctx.session.create) {
+                throw new Error("opencode-agents-dir requires session.create for subagent commands")
+              }
+              const child = await ctx.session.create({
+                parentID: sessionID,
+                title: asString(metadata.description) || name,
+                ...(agent ? { agent } : {}),
+                ...(model ? { model } : {}),
+              })
+              await ctx.session.prompt({
+                ...prompt,
+                sessionID: child.id,
+                text: ["You are a subagent spawned by another session.", text].join("\n"),
+                resume: false,
+              })
+              return
+            }
+            if (agent) await ctx.session.switchAgent?.({ sessionID, agent })
+            if (model) await ctx.session.switchModel?.({ sessionID, model })
             await ctx.session.prompt({
               ...prompt,
               sessionID,
-              text: commandText(document, prompt.text ?? ""),
+              text,
               delivery,
             })
           },

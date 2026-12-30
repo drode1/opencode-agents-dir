@@ -1,6 +1,6 @@
-import { readdir, readFile } from "node:fs/promises"
+import { readdir, readFile, stat } from "node:fs/promises"
 import { homedir } from "node:os"
-import { basename, dirname, join } from "node:path"
+import { basename, join, relative, sep } from "node:path"
 import { asString, parseMarkdownDocument, type MarkdownDocument } from "./frontmatter.js"
 import { loadMcpServers, type McpServerMap } from "./mcp.js"
 
@@ -17,17 +17,7 @@ export interface DiscoveryResult {
   mcp: McpServerMap
 }
 
-async function markdownFiles(directory: string): Promise<string[]> {
-  try {
-    const entries = await readdir(directory, { withFileTypes: true })
-    return entries
-      .filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith(".md"))
-      .map((entry) => entry.name)
-      .sort()
-  } catch {
-    return []
-  }
-}
+const ignoredDirectories = new Set(["node_modules"])
 
 function unique(values: string[]): string[] {
   return values.filter((value, index) => values.indexOf(value) === index)
@@ -46,42 +36,68 @@ export function sourceRoots(
   ])
 }
 
-async function readDocuments(directory: string): Promise<MarkdownDocument[]> {
-  const documents: MarkdownDocument[] = []
-  for (const file of await markdownFiles(directory)) {
-    const path = join(directory, file)
-    try {
-      const document = await parseMarkdownDocument(await readFile(path, "utf8"), path)
-      if (document) documents.push(document)
-    } catch {
-      // A deleted or unreadable file must not stop the other sources.
-    }
-  }
-  return documents
+interface DirectoryEntry {
+  name: string
+  path: string
+  type: "file" | "directory"
 }
 
-async function readAgentDocuments(root: string): Promise<MarkdownDocument[]> {
-  return readDocuments(join(root, "agents"))
-}
-
-async function readCommandDocuments(root: string): Promise<MarkdownDocument[]> {
-  return readDocuments(join(root, "commands"))
-}
-
-async function readSkillDocuments(root: string): Promise<MarkdownDocument[]> {
-  const directory = join(root, "skills")
+async function children(directory: string): Promise<DirectoryEntry[]> {
   let entries
   try {
     entries = await readdir(directory, { withFileTypes: true })
   } catch {
     return []
   }
-  const documents: MarkdownDocument[] = []
-  for (const entry of entries.filter((item) => item.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
-    const path = join(directory, entry.name, "SKILL.md")
+  const result: DirectoryEntry[] = []
+  for (const entry of entries) {
+    if (entry.name.startsWith(".") || ignoredDirectories.has(entry.name)) continue
+    const path = join(directory, entry.name)
+    let type: "file" | "directory" | undefined
+    if (entry.isSymbolicLink()) {
+      try {
+        const info = await stat(path)
+        type = info.isFile() ? "file" : info.isDirectory() ? "directory" : undefined
+      } catch {
+        type = undefined
+      }
+    } else if (entry.isFile()) {
+      type = "file"
+    } else if (entry.isDirectory()) {
+      type = "directory"
+    }
+    if (type) result.push({ name: entry.name, path, type })
+  }
+  return result.sort((a, b) => a.name.localeCompare(b.name))
+}
+
+async function markdownFiles(root: string): Promise<string[]> {
+  const files: string[] = []
+  const queue = [root]
+  while (queue.length > 0) {
+    const directory = queue.shift()!
+    const entries = await children(directory)
+    for (const entry of entries) {
+      if (entry.type === "directory") queue.push(entry.path)
+      else if (entry.name.toLowerCase().endsWith(".md")) files.push(entry.path)
+    }
+  }
+  return files.sort((a, b) => relative(root, a).localeCompare(relative(root, b)))
+}
+
+function relativeDocumentName(root: string, path: string): string {
+  const value = relative(root, path).replaceAll(sep, "/")
+  return value.replace(/\.md$/i, "")
+}
+
+async function readDocuments(directory: string): Promise<{ name: string; document: MarkdownDocument }[]> {
+  const documents: { name: string; document: MarkdownDocument }[] = []
+  for (const path of await markdownFiles(directory)) {
     try {
       const document = await parseMarkdownDocument(await readFile(path, "utf8"), path)
-      if (document) documents.push(document)
+      if (!document) continue
+      const name = asString(document.metadata.name) || relativeDocumentName(directory, path)
+      documents.push({ name, document })
     } catch {
       // A deleted or unreadable file must not stop the other sources.
     }
@@ -89,8 +105,44 @@ async function readSkillDocuments(root: string): Promise<MarkdownDocument[]> {
   return documents
 }
 
-function documentName(document: MarkdownDocument): string {
-  return asString(document.metadata.name) || basename(document.source, ".md")
+interface SkillDocument {
+  id: string
+  document: MarkdownDocument
+}
+
+async function skillDocuments(root: string): Promise<SkillDocument[]> {
+  const files: { id: string; path: string }[] = []
+  const queue: { directory: string; depth: number }[] = [{ directory: root, depth: 0 }]
+  for (const item of queue) {
+    const entries = await children(item.directory)
+    const skill = entries.find((entry) => entry.type === "file" && entry.name === "SKILL.md")
+    if (skill) {
+      files.push({ id: basename(item.directory), path: skill.path })
+      continue
+    }
+    if (item.depth === 0) {
+      for (const entry of entries) {
+        if (entry.type === "file" && entry.name.toLowerCase().endsWith(".md")) {
+          files.push({ id: basename(entry.name, ".md"), path: entry.path })
+        }
+      }
+    }
+    if (item.depth < 6) {
+      for (const entry of entries) {
+        if (entry.type === "directory") queue.push({ directory: entry.path, depth: item.depth + 1 })
+      }
+    }
+  }
+  const documents: SkillDocument[] = []
+  for (const file of files.sort((a, b) => a.path.localeCompare(b.path))) {
+    try {
+      const document = await parseMarkdownDocument(await readFile(file.path, "utf8"), file.path)
+      if (document) documents.push({ id: file.id, document })
+    } catch {
+      // A deleted or unreadable file must not stop the other sources.
+    }
+  }
+  return documents
 }
 
 export async function loadAgentsAndCommands(
@@ -103,14 +155,14 @@ export async function loadAgentsAndCommands(
   const commands = new Map<string, MarkdownDocument>()
   const skills = new Map<string, MarkdownDocument>()
   for (const root of sourceRoots(projectDirectory, homeDirectory, environment, options.global !== false)) {
-    for (const document of await readAgentDocuments(root)) agents.set(documentName(document), document)
-    for (const document of await readCommandDocuments(root)) {
-      const name = asString(document.metadata.name) || basename(document.source, ".md")
-      commands.set(name, document)
+    for (const directory of ["agent", "agents"]) {
+      for (const item of await readDocuments(join(root, directory))) agents.set(item.name, item.document)
     }
-    for (const document of await readSkillDocuments(root)) {
-      const id = asString(document.metadata.name) || basename(dirname(document.source))
-      skills.set(id, document)
+    for (const directory of ["command", "commands"]) {
+      for (const item of await readDocuments(join(root, directory))) commands.set(item.name, item.document)
+    }
+    for (const directory of ["skill", "skills"]) {
+      for (const item of await skillDocuments(join(root, directory))) skills.set(item.id, item.document)
     }
   }
   const mcp = await loadMcpServers(

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Добавил чтение каталогов `.agents/agent`, `.agents/agents`, `.agents/command`, `.agents/commands`, `.agents/skill` и `.agents/skills` с вложенными файлами.
+- Добавил в команды позиционные аргументы `$1`-`$N`, добавление исходного ввода без placeholder и shell-интерполяцию.
+- Добавил поля команд `agent`, `model` и `subtask`/`subagent` через публичный session API.
+- Добавил вложенные `permissions` и `request` во frontmatter и привёл skill ID и булевы значения к поведению OpenCode.
+
 ## [1.1.0] - 2026-12-30
 
 MINOR release: добавил публичный мост MCP JSON и JSONC в OpenCode.

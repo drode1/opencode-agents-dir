@@ -64,6 +64,27 @@ interface McpEditor {
     update(name: string, update: (config: McpServerConfig) => void): void;
     remove(name: string): void;
 }
+interface Session {
+    create?(input: {
+        parentID?: string;
+        title?: string;
+        agent?: string;
+        model?: ConcreteModel;
+    }): Promise<{
+        id: string;
+    }>;
+    switchAgent?(input: {
+        sessionID: string;
+        agent: string;
+    }): Promise<unknown>;
+    switchModel?(input: {
+        sessionID: string;
+        model: ConcreteModel;
+    }): Promise<unknown>;
+    prompt(input: PromptInput & {
+        sessionID: string;
+    }): Promise<unknown>;
+}
 interface PluginContext {
     location: {
         directory: string;
@@ -83,16 +104,13 @@ interface PluginContext {
         transform(update: (editor: McpEditor) => void): Promise<Registration | undefined>;
         reload?(): Promise<void>;
     };
-    session: {
-        prompt(input: PromptInput & {
-            sessionID: string;
-        }): Promise<unknown>;
-    };
+    session: Session;
 }
 declare function concreteModel(value: unknown): ConcreteModel | undefined;
 declare function applyAgent(agent: NativeAgent, document: MarkdownDocument, name: string): void;
 declare function commandText(document: Pick<MarkdownDocument, "body">, argumentsText: string): string;
-export { applyAgent, commandText, concreteModel };
+declare function evaluateCommandTemplate(template: string, input: string, cwd: string): Promise<string>;
+export { applyAgent, commandText, concreteModel, evaluateCommandTemplate };
 declare const _default: {
     id: string;
     setup(ctx: PluginContext): Promise<() => Promise<void>>;

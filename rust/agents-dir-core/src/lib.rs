@@ -10,6 +10,7 @@ pub enum MetadataValue {
     Boolean(bool),
     Null,
     Array(Vec<Self>),
+    Object(BTreeMap<String, Self>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -99,10 +100,39 @@ fn push_unique(values: &mut Vec<PathBuf>, value: PathBuf) {
 }
 
 fn parse_header(lines: &[&str]) -> BTreeMap<String, MetadataValue> {
-    let mut result = BTreeMap::new();
-    let mut current_key: Option<&str> = None;
-    let mut index = 0;
+    let (mut result, _) = parse_mapping(lines, 0, 0);
+    if let Some(MetadataValue::Object(metadata)) = result.get("metadata")
+        && let Some(value) = metadata.get("opencode/autoinvoke")
+    {
+        result.insert("opencode/autoinvoke".to_owned(), value.clone());
+    }
+    result
+}
 
+fn leading_whitespace(line: &str) -> usize {
+    line.find(|ch: char| !ch.is_whitespace())
+        .unwrap_or(line.len())
+}
+
+fn skip_trivia(lines: &[&str], mut index: usize) -> usize {
+    while index < lines.len() {
+        let trimmed = lines[index].trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            index += 1;
+        } else {
+            break;
+        }
+    }
+    index
+}
+
+fn parse_mapping(
+    lines: &[&str],
+    start: usize,
+    indent: usize,
+) -> (BTreeMap<String, MetadataValue>, usize) {
+    let mut result = BTreeMap::new();
+    let mut index = start;
     while index < lines.len() {
         let raw = lines[index];
         let trimmed = raw.trim();
@@ -110,74 +140,143 @@ fn parse_header(lines: &[&str]) -> BTreeMap<String, MetadataValue> {
             index += 1;
             continue;
         }
-
-        if let Some(item) = trimmed.strip_prefix("- ") {
-            if let Some(key) = current_key {
-                match result.get_mut(key) {
-                    Some(MetadataValue::Array(values)) => values.push(scalar(item)),
-                    _ => {
-                        result.insert(key.to_owned(), MetadataValue::Array(vec![scalar(item)]));
-                    }
-                }
-            }
+        let current_indent = leading_whitespace(raw);
+        if current_indent < indent {
+            break;
+        }
+        if current_indent > indent {
             index += 1;
             continue;
         }
-
-        if let Some((key, value)) = field(raw) {
-            current_key = Some(key);
-            let value = strip_comment(value);
-            if is_block_scalar(&value) {
-                let (block, next) = take_block(lines, index + 1);
-                result.insert(
-                    key.to_owned(),
-                    MetadataValue::String(block_scalar(&value, &block)),
-                );
-                index = next;
-                continue;
-            }
-            result.insert(
-                key.to_owned(),
-                if value.is_empty() {
-                    MetadataValue::Array(Vec::new())
-                } else {
-                    scalar(&value)
-                },
-            );
+        if trimmed == "-" || trimmed.starts_with("- ") {
+            break;
+        }
+        let Some((key, value)) = mapping_field(raw) else {
             index += 1;
             continue;
-        }
-
-        if let Some((key, value)) = nested_field(raw)
-            && current_key == Some("metadata")
-            && key == "opencode/autoinvoke"
-        {
-            result.insert(key.to_owned(), scalar(value));
-        }
-        index += 1;
+        };
+        let (parsed, next) = parse_value(lines, index + 1, value, indent);
+        result.insert(key.to_owned(), parsed);
+        index = next;
     }
-
-    result
+    (result, index)
 }
 
-fn field(line: &str) -> Option<(&str, &str)> {
-    if line.chars().next().is_some_and(char::is_whitespace) {
+fn parse_sequence(lines: &[&str], start: usize, indent: usize) -> (MetadataValue, usize) {
+    let mut values = Vec::new();
+    let mut index = start;
+    while index < lines.len() {
+        let raw = lines[index];
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            index += 1;
+            continue;
+        }
+        let current_indent = leading_whitespace(raw);
+        if current_indent < indent {
+            break;
+        }
+        if current_indent > indent {
+            index += 1;
+            continue;
+        }
+        let Some(rest) = trimmed.strip_prefix("- ") else {
+            break;
+        };
+        let item = rest.trim();
+        if item.is_empty() {
+            let next_index = skip_trivia(lines, index + 1);
+            if next_index < lines.len() && leading_whitespace(lines[next_index]) > indent {
+                let child_indent = leading_whitespace(lines[next_index]);
+                if lines[next_index].trim().starts_with("- ") {
+                    let (value, next) = parse_sequence(lines, next_index, child_indent);
+                    values.push(value);
+                    index = next;
+                } else {
+                    let (map, next) = parse_mapping(lines, next_index, child_indent);
+                    values.push(MetadataValue::Object(map));
+                    index = next;
+                }
+            } else {
+                values.push(MetadataValue::Null);
+                index += 1;
+            }
+            continue;
+        }
+        if let Some((key, value)) = mapping_field(item) {
+            let item_indent = raw.find(item).unwrap_or(indent + 2);
+            let mut map = BTreeMap::new();
+            let (parsed, next) = parse_value(lines, index + 1, value, item_indent);
+            map.insert(key.to_owned(), parsed);
+            let mut next_index = next;
+            if next_index < lines.len() {
+                let next_line = lines[next_index];
+                let next_trimmed = next_line.trim();
+                if !next_trimmed.is_empty()
+                    && !next_trimmed.starts_with('#')
+                    && leading_whitespace(next_line) == item_indent
+                    && !next_trimmed.starts_with("- ")
+                {
+                    let (rest_map, after) = parse_mapping(lines, next_index, item_indent);
+                    map.extend(rest_map);
+                    next_index = after;
+                }
+            }
+            values.push(MetadataValue::Object(map));
+            index = next_index;
+            continue;
+        }
+        values.push(scalar(item));
+        index += 1;
+    }
+    (MetadataValue::Array(values), index)
+}
+
+fn parse_value(
+    lines: &[&str],
+    next_index: usize,
+    raw_value: &str,
+    parent_indent: usize,
+) -> (MetadataValue, usize) {
+    let value = strip_comment(raw_value.trim());
+    if is_block_scalar(&value) {
+        let (block, next) = take_block(lines, next_index);
+        return (MetadataValue::String(block_scalar(&value, &block)), next);
+    }
+    if !value.is_empty() {
+        return (scalar(&value), next_index);
+    }
+    let child = skip_trivia(lines, next_index);
+    if child < lines.len() && leading_whitespace(lines[child]) > parent_indent {
+        let child_indent = leading_whitespace(lines[child]);
+        if lines[child].trim().starts_with("- ") {
+            parse_sequence(lines, child, child_indent)
+        } else {
+            let (map, next) = parse_mapping(lines, child, child_indent);
+            (MetadataValue::Object(map), next)
+        }
+    } else {
+        (MetadataValue::Array(Vec::new()), next_index)
+    }
+}
+
+fn mapping_field(line: &str) -> Option<(&str, &str)> {
+    let line = line.trim_start();
+    if line.is_empty() {
         return None;
     }
     let (key, value) = line.split_once(':')?;
+    let key = key.trim();
     if key.is_empty()
         || !key
             .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '/' | '.'))
     {
         return None;
     }
-    Some((key, value.trim()))
-}
-
-fn nested_field(line: &str) -> Option<(&str, &str)> {
-    let trimmed = line.trim();
-    let (key, value) = trimmed.split_once(':')?;
+    if !value.is_empty() && !value.starts_with(char::is_whitespace) {
+        return None;
+    }
     Some((key.trim_matches(['\'', '"']), value.trim()))
 }
 
@@ -281,6 +380,19 @@ fn scalar(value: &str) -> MetadataValue {
                 .map(|item| scalar(&item))
                 .collect(),
         );
+    }
+    if trimmed.starts_with('{') && trimmed.ends_with('}') && trimmed.len() >= 2 {
+        let mut map = BTreeMap::new();
+        for item in split_inline(&trimmed[1..trimmed.len() - 1]) {
+            if item.is_empty() {
+                continue;
+            }
+            if let Some((key, value)) = item.split_once(':') {
+                let key = key.trim().trim_matches(['\'', '"']);
+                map.insert(key.to_owned(), scalar(value.trim()));
+            }
+        }
+        return MetadataValue::Object(map);
     }
     MetadataValue::String(trimmed.to_owned())
 }
@@ -425,6 +537,81 @@ mod tests {
                 PathBuf::from("/home/operator/.config/.agents"),
                 PathBuf::from("/project/.agents"),
             ]
+        );
+    }
+
+    #[test]
+    fn parses_nested_maps_and_rule_arrays() {
+        let document = parse_markdown_document(
+            "---\npermissions:\n  - action: read\n    resource: \"*\"\n    effect: allow\n  - action: edit\n    resource: src/**\n    effect: ask\nrequest:\n  headers:\n    X-Test: yes\n  body:\n    model: test\n---\nBody",
+            "agent.md",
+        )
+        .expect("frontmatter");
+        let Some(MetadataValue::Array(rules)) = document.metadata.get("permissions") else {
+            panic!("permissions array missing");
+        };
+        assert_eq!(
+            rules[0],
+            MetadataValue::Object(BTreeMap::from([
+                ("action".to_owned(), MetadataValue::String("read".into())),
+                ("resource".to_owned(), MetadataValue::String("*".into())),
+                ("effect".to_owned(), MetadataValue::String("allow".into())),
+            ]))
+        );
+        assert_eq!(
+            rules[1],
+            MetadataValue::Object(BTreeMap::from([
+                ("action".to_owned(), MetadataValue::String("edit".into())),
+                (
+                    "resource".to_owned(),
+                    MetadataValue::String("src/**".into())
+                ),
+                ("effect".to_owned(), MetadataValue::String("ask".into())),
+            ]))
+        );
+        let Some(MetadataValue::Object(request)) = document.metadata.get("request") else {
+            panic!("request map missing");
+        };
+        assert_eq!(
+            request.get("headers"),
+            Some(&MetadataValue::Object(BTreeMap::from([(
+                "X-Test".to_owned(),
+                MetadataValue::String("yes".into())
+            )])))
+        );
+        assert_eq!(
+            request.get("body"),
+            Some(&MetadataValue::Object(BTreeMap::from([(
+                "model".to_owned(),
+                MetadataValue::String("test".into())
+            )])))
+        );
+    }
+
+    #[test]
+    fn parses_flow_map_and_nested_metadata() {
+        let document = parse_markdown_document(
+            "---\nmetadata:\n  opencode/autoinvoke: \"false\"\nrequest: { headers: { Authorization: \"Bearer x\" }, body: {} }\n---\nBody",
+            "skill.md",
+        )
+        .expect("frontmatter");
+        assert_eq!(
+            document.metadata.get("opencode/autoinvoke"),
+            Some(&MetadataValue::String("false".into()))
+        );
+        let Some(MetadataValue::Object(request)) = document.metadata.get("request") else {
+            panic!("request map missing");
+        };
+        assert_eq!(
+            request.get("body"),
+            Some(&MetadataValue::Object(BTreeMap::new()))
+        );
+        let Some(MetadataValue::Object(headers)) = request.get("headers") else {
+            panic!("headers map missing");
+        };
+        assert_eq!(
+            headers.get("Authorization"),
+            Some(&MetadataValue::String("Bearer x".into()))
         );
     }
 

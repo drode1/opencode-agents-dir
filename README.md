@@ -13,12 +13,12 @@ This plugin makes an existing `.agents` layout available in OpenCode without mov
 
 It provides:
 
-- registration through the public agent and command plugin APIs
+- registration through the public agent, command, skill, and MCP plugin APIs
 - registration of standalone `mcp.json` and `mcp.jsonc` server files through the public MCP transform API
 - project-over-global source precedence
-- precedence for native `.opencode` agents and commands
-- command argument substitution
-- generated permissions from the declared tool set
+- precedence for native `.opencode` agents, commands, and MCP servers
+- command argument substitution, including `$ARGUMENTS`, positional `$1`-`$N`, fallback input append, and `!` shell interpolation
+- generated permissions from the declared tool set and pass-through of explicit OpenCode permission rules
 
 ## Install
 
@@ -57,24 +57,32 @@ The public repository is [github.com/drode1/opencode-agents-dir](https://github.
 
 ## What it loads
 
-- project `.agents/agents/*.md`
-- project `.agents/commands/*.md`
-- global `~/.agents/` and `$XDG_CONFIG_HOME/.agents/` agent and command directories
+- project and global `.agents/agent` and `.agents/agents` Markdown files, including nested files
+- project and global `.agents/command` and `.agents/commands` Markdown files, including nested files
+- project and global `.agents/skill` and `.agents/skills` roots, including flat `.md` skills and nested `SKILL.md` files up to six directory levels
+- global roots `~/.agents/` and `$XDG_CONFIG_HOME/.agents/`
 - MCP files from global `~/.agents/mcp.json`, `$XDG_CONFIG_HOME/.agents/mcp.json`, `$XDG_CONFIG_HOME/opencode/mcp.json`, and project `.agents/mcp.json`, `.opencode/mcp.json`, or `mcp.json`
 
-Project files with the same name override global files. Native `.opencode/agents` and `.opencode/commands` entries already loaded by OpenCode keep priority over bridge entries.
+Project files with the same name override global files. Native `.opencode` agents, commands, and MCP servers already loaded by OpenCode keep priority over bridge entries. Skill IDs come from the skill path, as in OpenCode, while the frontmatter `name` remains the display name.
 
 For MCP, project files override global files and `mcp.jsonc` takes priority over `mcp.json` in the same directory. Native MCP servers already present in OpenCode keep priority over bridge entries. The plugin accepts a full OpenCode config shape (`{ "mcp": { "servers": {...}, "timeout": {...} } }`), an MCP section (`{ "servers": {...}, "timeout": {...} }`), or a direct server map. Comments and trailing commas are supported in JSONC. Root timeout defaults are merged into each server timeout when a server leaves a value unspecified.
 
 The current OpenCode MCP server fields are passed through, including local `command`, `cwd`, and `environment`; remote `url`, `headers`, `oauth`, and `identity`; and shared fields `disabled`, `codemode`, `timeout`, `protocol`, and `pool`. Unknown fields are preserved as well.
 
-The bridge accepts the fields used by the existing `.agents` files:
+The bridge accepts the agent fields used by current OpenCode configuration:
 
 - `name`, `description`, `mode`, `model`, `tools`, `spawns`
 - `hidden`, `disabled`, `steps`, `color`
-- `permissions` when already expressed as OpenCode rules
+- `permissions` as OpenCode rules, including block YAML lists of rule maps
+- `request` with nested `headers` and `body` maps
 
-`$ARGUMENTS` in command bodies is replaced with the command arguments. Files are loaded when the OpenCode server starts; restart the server after changing a source file.
+Commands accept `name`, `description`, `agent`, `model`, `subtask` or `subagent`, and `user-invocable`. In command bodies, `$ARGUMENTS` inserts the full argument text, `$1` through `$N` insert positional arguments, the highest placeholder captures the remaining arguments, and the raw input is appended when a template has no placeholders. `!` followed by a backtick-quoted shell command is evaluated in the project directory after argument substitution. A command with `subtask: true` or `subagent: true` creates a child session through the public session API, and `agent` and `model` switch the active session before prompting.
+
+Skills accept `name`, `description`, `disable-model-invocation`, and `metadata.opencode/autoinvoke`. Boolean-like values `true`, `yes`, `on`, and `1` are handled as true, and `false`, `no`, `off`, and `0` as false.
+
+Files are loaded when the OpenCode server starts. Restart the server after changing a source file.
+
+OpenCode-native `.opencode` features stay outside this bridge: native agents, commands, and config keep precedence, while themes, `tui.json`, glossaries, `tool/`, `plugins/`, `env.d.ts`, system and managed configuration, ancestor directory discovery, URL skill sources, and live reload are handled by OpenCode or not provided by this plugin.
 
 ## Permissions and trust
 

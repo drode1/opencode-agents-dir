@@ -1,5 +1,7 @@
 export declare function resolveSidecarPath(): string;
-export type MetadataValue = string | number | boolean | null | MetadataValue[];
+export type MetadataValue = string | number | boolean | null | MetadataValue[] | {
+    [key: string]: MetadataValue;
+};
 export type Metadata = Record<string, MetadataValue>;
 export interface MarkdownDocument {
     source: string;
