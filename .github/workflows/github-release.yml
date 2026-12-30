@@ -88,7 +88,13 @@ jobs:
           rustup target add "${{ matrix.target }}"
           node .deploy/build-sidecar.mjs --release --target "${{ matrix.target }}"
           test -f "dist/sidecar/${{ matrix.platform }}/${{ matrix.binary }}"
-          case "${{ matrix.platform }}" in win32-*) ;; *) chmod 755 "dist/sidecar/${{ matrix.platform }}/${{ matrix.binary }}";; esac
+          case "${{ matrix.platform }}" in
+            win32-*) ;;
+            *)
+              chmod 755 "dist/sidecar/${{ matrix.platform }}/${{ matrix.binary }}"
+              test -x "dist/sidecar/${{ matrix.platform }}/${{ matrix.binary }}"
+              ;;
+          esac
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: agents-dir-sidecar-${{ matrix.platform }}

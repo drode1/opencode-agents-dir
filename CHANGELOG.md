@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Оставил в Forgejo CI только проверку ревизии: runner доступен только с меткой `ubuntu-latest` и не собирает macOS, Windows и ARM sidecars.
+- Исправил GitHub release matrix для Intel macOS и добавил явную проверку executable mode у Unix sidecars.
 
 ## [1.2.0] - 2026-12-30
 
