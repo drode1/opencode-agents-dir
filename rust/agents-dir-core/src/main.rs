@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use agents_dir_core::{parse_markdown_document, MetadataValue};
+use agents_dir_core::{MetadataValue, parse_markdown_document};
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
 

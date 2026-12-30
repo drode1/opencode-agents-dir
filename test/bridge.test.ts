@@ -518,3 +518,9 @@ test("dist runtime invokes the packaged Rust sidecar", async () => {
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test("does not load without a working sidecar", async (t) => {
+  process.env.OPENCODE_AGENTS_DIR_SIDECAR = "/nonexistent/agents-dir-sidecar"
+  t.after(() => { delete process.env.OPENCODE_AGENTS_DIR_SIDECAR })
+  await assert.rejects(plugin.setup({} as never), /failed to start/)
+})

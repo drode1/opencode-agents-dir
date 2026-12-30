@@ -95,8 +95,14 @@ async function invokeSidecar(content: string, source: string): Promise<SidecarRe
       }
     })
 
+    child.stdin.on("error", () => fail(new Error("opencode-agents-dir Rust sidecar stopped reading")))
     child.stdin.end(`${protocol}\tparse\t${encode(source)}\t${encode(content)}\n`)
   })
+}
+
+/** Fails when the sidecar is missing or cannot run, so the plugin does not load with every file skipped. */
+export async function ensureSidecar(): Promise<void> {
+  await invokeSidecar("", "")
 }
 
 export async function parseMarkdownDocument(content: string, source = ""): Promise<MarkdownDocument | undefined> {

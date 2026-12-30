@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process"
 import { loadAgentsAndCommands, type DiscoveryOptions } from "./discovery.js"
-import { asString, type MarkdownDocument } from "./frontmatter.js"
+import { asString, ensureSidecar, type MarkdownDocument } from "./frontmatter.js"
 import type { McpServerConfig } from "./mcp.js"
 import { permissionsFor } from "./permissions.js"
 
@@ -270,6 +270,7 @@ export { applyAgent, commandText, concreteModel, evaluateCommandTemplate }
 export default {
   id: "agents-dir",
   async setup(ctx: PluginContext): Promise<() => Promise<void>> {
+    await ensureSidecar()
     const { agents, commands, skills, mcp } = await loadAgentsAndCommands(
       ctx.location.directory,
       undefined,

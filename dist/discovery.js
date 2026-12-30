@@ -67,6 +67,12 @@ function relativeDocumentName(root, path) {
     const value = relative(root, path).replaceAll(sep, "/");
     return value.replace(/\.md$/i, "");
 }
+/** One bad file must not stop the other sources, but it must not vanish silently either. */
+function reportSkipped(path, error) {
+    if (error?.code === "ENOENT")
+        return;
+    console.warn(`agents-dir: skipped ${path}: ${error instanceof Error ? error.message : String(error)}`);
+}
 async function readDocuments(directory) {
     const documents = [];
     for (const path of await markdownFiles(directory)) {
@@ -77,8 +83,8 @@ async function readDocuments(directory) {
             const name = asString(document.metadata.name) || relativeDocumentName(directory, path);
             documents.push({ name, document });
         }
-        catch {
-            // A deleted or unreadable file must not stop the other sources.
+        catch (error) {
+            reportSkipped(path, error);
         }
     }
     return documents;
@@ -114,8 +120,8 @@ async function skillDocuments(root) {
             if (document)
                 documents.push({ id: file.id, document });
         }
-        catch {
-            // A deleted or unreadable file must not stop the other sources.
+        catch (error) {
+            reportSkipped(file.path, error);
         }
     }
     return documents;

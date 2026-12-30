@@ -247,6 +247,13 @@ fn parse_value(
         return (scalar(&value), next_index);
     }
     let child = skip_trivia(lines, next_index);
+    // YAML lets the items of a list start at the indentation of its key.
+    if child < lines.len()
+        && leading_whitespace(lines[child]) == parent_indent
+        && lines[child].trim().starts_with("- ")
+    {
+        return parse_sequence(lines, child, parent_indent);
+    }
     if child < lines.len() && leading_whitespace(lines[child]) > parent_indent {
         let child_indent = leading_whitespace(lines[child]);
         if lines[child].trim().starts_with("- ") {
@@ -265,6 +272,14 @@ fn mapping_field(line: &str) -> Option<(&str, &str)> {
     if line.is_empty() {
         return None;
     }
+    if let Some(quote) = line.chars().next().filter(|ch| matches!(ch, '"' | '\'')) {
+        let (key, rest) = line[1..].split_once(quote)?;
+        let value = rest.trim_start().strip_prefix(':')?;
+        if key.is_empty() || (!value.is_empty() && !value.starts_with(char::is_whitespace)) {
+            return None;
+        }
+        return Some((key, value.trim()));
+    }
     let (key, value) = line.split_once(':')?;
     let key = key.trim();
     if key.is_empty()
@@ -277,7 +292,7 @@ fn mapping_field(line: &str) -> Option<(&str, &str)> {
     if !value.is_empty() && !value.starts_with(char::is_whitespace) {
         return None;
     }
-    Some((key.trim_matches(['\'', '"']), value.trim()))
+    Some((key, value.trim()))
 }
 
 fn is_indented(line: &str) -> bool {
@@ -363,7 +378,11 @@ fn scalar(value: &str) -> MetadataValue {
     if trimmed == "false" {
         return MetadataValue::Boolean(false);
     }
-    if let Ok(number) = trimmed.parse::<f64>() {
+    // Rust also parses words such as "nan" and "infinity", which are plain names here.
+    if let Ok(number) = trimmed.parse::<f64>()
+        && number.is_finite()
+        && trimmed.contains(|ch: char| ch.is_ascii_digit())
+    {
         return MetadataValue::Number(number);
     }
     if trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() >= 2 {
@@ -450,26 +469,57 @@ fn split_inline(value: &str) -> Vec<String> {
 
 fn unescape_double_quoted(value: &str) -> String {
     let mut output = String::new();
-    let mut escaped = false;
-    for ch in value.chars() {
-        if escaped {
-            output.push(match ch {
-                'n' => '\n',
-                'r' => '\r',
-                't' => '\t',
-                other => other,
-            });
-            escaped = false;
-        } else if ch == '\\' {
-            escaped = true;
-        } else {
+    let mut rest = value.chars();
+    while let Some(ch) = rest.next() {
+        if ch != '\\' {
             output.push(ch);
+            continue;
+        }
+        match rest.next() {
+            Some('n') => output.push('\n'),
+            Some('r') => output.push('\r'),
+            Some('t') => output.push('\t'),
+            Some(kind @ ('x' | 'u' | 'U')) => {
+                let digits = match kind {
+                    'x' => 2,
+                    'u' => 4,
+                    _ => 8,
+                };
+                match code_unit(rest.as_str(), digits) {
+                    Some(high @ 0xd800..=0xdbff) => {
+                        let pair = rest
+                            .as_str()
+                            .get(digits..)
+                            .and_then(|tail| tail.strip_prefix("\\u"))
+                            .and_then(|tail| code_unit(tail, 4))
+                            .filter(|low| (0xdc00..=0xdfff).contains(low))
+                            .and_then(|low| {
+                                char::from_u32(0x10000 + ((high - 0xd800) << 10) + (low - 0xdc00))
+                            });
+                        output.push(pair.unwrap_or(char::REPLACEMENT_CHARACTER));
+                        let used = if pair.is_some() { digits + 6 } else { digits };
+                        rest = rest.as_str()[used..].chars();
+                    }
+                    Some(code) => {
+                        output.push(char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER));
+                        rest = rest.as_str()[digits..].chars();
+                    }
+                    None => output.push(kind),
+                }
+            }
+            Some(other) => output.push(other),
+            None => output.push('\\'),
         }
     }
-    if escaped {
-        output.push('\\');
-    }
     output
+}
+
+fn code_unit(value: &str, digits: usize) -> Option<u32> {
+    let code = value.get(..digits)?;
+    if !code.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(code, 16).ok()
 }
 
 #[cfg(test)]
@@ -497,6 +547,46 @@ mod tests {
             vec!["read", "task"]
         );
         assert_eq!(document.body, "# Review\n\nInspect the patch.");
+    }
+
+    #[test]
+    fn keeps_fields_after_a_list_at_the_indentation_of_its_key() {
+        let document = parse_markdown_document(
+            "---\nname: reviewer\ntools:\n- read\n- action: edit\n  effect: ask\nmodel: '@review'\nmetadata:\n  \"opencode/autoinvoke\": false\n---\nBody",
+            "agent.md",
+        )
+        .expect("frontmatter");
+        let Some(MetadataValue::Array(tools)) = document.metadata.get("tools") else {
+            panic!("tools array missing");
+        };
+        assert_eq!(tools[0], MetadataValue::String("read".into()));
+        assert_eq!(
+            tools[1],
+            MetadataValue::Object(BTreeMap::from([
+                ("action".to_owned(), MetadataValue::String("edit".into())),
+                ("effect".to_owned(), MetadataValue::String("ask".into())),
+            ]))
+        );
+        assert_eq!(
+            document.metadata["model"],
+            MetadataValue::String("@review".into())
+        );
+        assert_eq!(
+            document.metadata["opencode/autoinvoke"],
+            MetadataValue::Boolean(false)
+        );
+    }
+
+    #[test]
+    fn keeps_words_and_unicode_escapes() {
+        for word in ["nan", "infinity", "-inf"] {
+            assert_eq!(scalar(word), MetadataValue::String(word.into()));
+        }
+        assert_eq!(scalar("-1.5"), MetadataValue::Number(-1.5));
+        assert_eq!(
+            scalar(r#""\u0416 \x41 \ud83d\ude00 \u12 \\u0041""#),
+            MetadataValue::String("Ж A 😀 u12 \\u0041".into())
+        );
     }
 
     #[test]

@@ -31,6 +31,7 @@ jobs:
       - name: Check
         run: |
           set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           npm run check
           npm pack --dry-run --ignore-scripts
           git diff --check

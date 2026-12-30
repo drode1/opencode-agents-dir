@@ -1,6 +1,6 @@
 {
   "name": "opencode-agents-dir",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "private": true,
   "type": "module",
   "exports": {
@@ -23,7 +23,7 @@
     "test": "npm run bundle && npm run bundle:sidecar && node --test test/*.test.ts",
     "version:check": "bash .deploy/validate-versions.sh",
     "version:bump": "bash .deploy/bump-version.sh",
-    "check": "npm test && npm run test:rust && npm run test:rust:clippy && npm run version:check",
+    "check": "node .deploy/tag-sidecars.mjs check && npm test && npm run test:rust && npm run test:rust:clippy && npm run version:check",
     "bundle:sidecar": "node .deploy/build-sidecar.mjs --release",
     "test:rust": "cargo test --locked --manifest-path rust/agents-dir-core/Cargo.toml",
     "test:rust:clippy": "cargo clippy --locked --manifest-path rust/agents-dir-core/Cargo.toml --all-targets -- -D warnings",

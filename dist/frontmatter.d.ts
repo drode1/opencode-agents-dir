@@ -7,6 +7,8 @@ export interface MarkdownDocument {
     metadata: Metadata;
     body: string;
 }
+/** Fails when the sidecar is missing or cannot run, so the plugin does not load with every file skipped. */
+export declare function ensureSidecar(): Promise<void>;
 export declare function parseMarkdownDocument(content: string, source?: string): Promise<MarkdownDocument | undefined>;
 export declare function parseFrontmatter(content: string): Promise<Metadata | undefined>;
 export declare function asString(value: unknown): string | undefined;
