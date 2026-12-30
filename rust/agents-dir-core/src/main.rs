@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use agents_dir_core::{MetadataValue, parse_markdown_document};
+use agents_dir_core::{parse_markdown_document, MetadataValue};
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
 
@@ -143,7 +143,7 @@ fn encode_base64(bytes: &[u8]) -> String {
 }
 
 fn decode_base64(value: &str) -> Option<Vec<u8>> {
-    if value.len() % 4 != 0 {
+    if !value.len().is_multiple_of(4) {
         return None;
     }
 
