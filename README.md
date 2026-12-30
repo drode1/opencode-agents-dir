@@ -24,25 +24,19 @@ It provides:
 
 Release packages and immutable tags are published in [GitHub Releases](https://github.com/drode1/opencode-agents-dir/releases).
 
-Clone a release tag:
-
-```bash
-git clone --branch v1.2.0 --depth 1 git@github.com:drode1/opencode-agents-dir.git
-```
-
-Add the checkout to the global `~/.config/opencode/opencode.json` `plugins` list:
+Add a versioned `git+ssh` plugin reference to the global `~/.config/opencode/opencode.json` `plugins` list:
 
 ```json
 {
   "plugins": [
     {
-      "package": "/path/to/opencode-agents-dir"
+      "package": "git+ssh://git@github.com/drode1/opencode-agents-dir.git#v1.2.1"
     }
   ]
 }
 ```
 
-For local development, point `package` at the checkout you are changing. Put this plugin before `opencode-roles` when agents use model aliases:
+Restart OpenCode after changing the plugin configuration. Put this plugin before `opencode-roles` when agents use model aliases:
 
 ```md
 ---
@@ -54,6 +48,20 @@ model: "@review"
 The bridge omits an `@role` alias from the native model field until `opencode-roles` resolves it. Without `opencode-roles`, that agent uses OpenCode's default model.
 
 The public repository is [github.com/drode1/opencode-agents-dir](https://github.com/drode1/opencode-agents-dir).
+
+## Rollback
+
+Rollback changes only the versioned `git+ssh` ref in the global `~/.config/opencode/opencode.json` `plugins` list. Select an earlier immutable release tag and restart OpenCode:
+
+```json
+{
+  "plugins": [
+    {
+      "package": "git+ssh://git@github.com/drode1/opencode-agents-dir.git#v1.2.0"
+    }
+  ]
+}
+```
 
 ## What it loads
 

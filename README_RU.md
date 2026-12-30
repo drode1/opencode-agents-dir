@@ -24,25 +24,19 @@
 
 Пакеты выпусков и immutable-теги публикуются в [GitHub Releases](https://github.com/drode1/opencode-agents-dir/releases).
 
-Склонируйте тег выпуска:
-
-```bash
-git clone --branch v1.2.0 --depth 1 git@github.com:drode1/opencode-agents-dir.git
-```
-
-Добавьте checkout в список `plugins` глобального `~/.config/opencode/opencode.json`:
+Добавьте версионированную `git+ssh`-ссылку на плагин в список `plugins` глобального `~/.config/opencode/opencode.json`:
 
 ```json
 {
   "plugins": [
     {
-      "package": "/path/to/opencode-agents-dir"
+      "package": "git+ssh://git@github.com/drode1/opencode-agents-dir.git#v1.2.1"
     }
   ]
 }
 ```
 
-Для локальной разработки укажите в `package` checkout, который изменяете. Если агенты используют alias моделей, разместите этот плагин перед `opencode-roles`:
+После изменения конфигурации перезапустите OpenCode. Если агенты используют alias моделей, разместите этот плагин перед `opencode-roles`:
 
 ```md
 ---
@@ -54,6 +48,20 @@ model: "@review"
 Bridge убирает alias `@role` из нативного поля модели до разрешения `opencode-roles`. Без `opencode-roles` агент использует модель OpenCode по умолчанию.
 
 Публичный репозиторий: [github.com/drode1/opencode-agents-dir](https://github.com/drode1/opencode-agents-dir).
+
+## Откат
+
+Для отката измените только версионированную `git+ssh`-ссылку в списке `plugins` глобального `~/.config/opencode/opencode.json`. Укажите предыдущий неизменяемый тег выпуска и перезапустите OpenCode:
+
+```json
+{
+  "plugins": [
+    {
+      "package": "git+ssh://git@github.com/drode1/opencode-agents-dir.git#v1.2.0"
+    }
+  ]
+}
+```
 
 ## Что загружается
 
