@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Оставил в Forgejo CI только проверку ревизии: runner доступен только с меткой `ubuntu-latest` и не собирает macOS, Windows и ARM sidecars.
+
 ## [1.2.0] - 2026-12-30
 
 MINOR release: приблизил bridge `.agents` к текущему layout и конфигурации OpenCode.

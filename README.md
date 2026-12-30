@@ -113,7 +113,7 @@ The common sidecar matrix is:
 | `win32-x64` | `x86_64-pc-windows-msvc` | `agents-dir-sidecar-win32-x64` |
 | `win32-arm64` | `aarch64-pc-windows-msvc` | `agents-dir-sidecar-win32-arm64` |
 
-The package job downloads all six artifacts, runs `.deploy/verify-sidecar-layout.mjs`, and checks every sidecar path in the resulting npm archive.
+The GitHub Actions release workflow builds all six sidecars, restores their executable modes after artifact upload, runs `.deploy/verify-sidecar-layout.mjs`, and publishes the verified npm archive on GitHub Releases. The Forgejo CI workflow validates the revision only because its runner provides `ubuntu-latest` but no macOS, Windows, or ARM runners.
 
 ## License
 

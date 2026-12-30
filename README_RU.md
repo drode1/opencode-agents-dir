@@ -113,7 +113,7 @@ npm run check
 | `win32-x64` | `x86_64-pc-windows-msvc` | `agents-dir-sidecar-win32-x64` |
 | `win32-arm64` | `aarch64-pc-windows-msvc` | `agents-dir-sidecar-win32-arm64` |
 
-Шаг упаковки скачивает все шесть артефактов, запускает `.deploy/verify-sidecar-layout.mjs` и проверяет каждый sidecar-путь внутри итогового npm-архива.
+Release workflow в GitHub Actions собирает все шесть sidecar, восстанавливает исполняемые права после artifact upload, запускает `.deploy/verify-sidecar-layout.mjs` и публикует проверенный npm-архив в GitHub Releases. Forgejo CI только проверяет ревизию, потому что его runner предоставляет `ubuntu-latest`, но не macOS-, Windows- и ARM-runners.
 
 ## Лицензия
 
