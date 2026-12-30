@@ -1,5 +1,6 @@
 import { loadAgentsAndCommands, type DiscoveryOptions } from "./discovery.js"
 import { asString, type MarkdownDocument } from "./frontmatter.js"
+import type { McpServerConfig } from "./mcp.js"
 import { permissionsFor } from "./permissions.js"
 
 export interface ConcreteModel {
@@ -68,6 +69,14 @@ interface SkillEditor {
   add(skill: SkillInfo): void
 }
 
+interface McpEditor {
+  list(): readonly (readonly [string, McpServerConfig])[]
+  get(name: string): McpServerConfig | undefined
+  set(name: string, config: McpServerConfig): void
+  update(name: string, update: (config: McpServerConfig) => void): void
+  remove(name: string): void
+}
+
 interface PluginContext {
   location: { directory: string }
   options?: DiscoveryOptions
@@ -80,6 +89,10 @@ interface PluginContext {
   }
   skill: {
     transform(update: (editor: SkillEditor) => void): Promise<Registration | undefined>
+  }
+  mcp?: {
+    transform(update: (editor: McpEditor) => void): Promise<Registration | undefined>
+    reload?(): Promise<void>
   }
   session: {
     prompt(input: PromptInput & { sessionID: string }): Promise<unknown>
@@ -159,12 +172,19 @@ export { applyAgent, commandText, concreteModel }
 export default {
   id: "agents-dir",
   async setup(ctx: PluginContext): Promise<() => Promise<void>> {
-    const { agents, commands, skills } = await loadAgentsAndCommands(
+    const { agents, commands, skills, mcp } = await loadAgentsAndCommands(
       ctx.location.directory,
       undefined,
       undefined,
       ctx.options,
     )
+    const mcpRegistration = await ctx.mcp?.transform((editor) => {
+      for (const [name, config] of mcp) {
+        // Native OpenCode MCP servers already present in the editor take precedence.
+        if (editor.get(name)) continue
+        editor.set(name, config)
+      }
+    })
     const agentRegistration = await ctx.agent.transform((editor) => {
       for (const [name, document] of agents) {
         // Native .opencode agents already exist in the editor and take precedence.
@@ -211,6 +231,7 @@ export default {
       await skillRegistration?.dispose?.()
       await commandRegistration?.dispose?.()
       await agentRegistration?.dispose?.()
+      await mcpRegistration?.dispose?.()
     }
   },
 }

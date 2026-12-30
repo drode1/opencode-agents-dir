@@ -14,8 +14,34 @@ response=$(mktemp)
 assets=$(mktemp)
 cleanup() { rm -rf -- "$out" "$response" "$assets"; }
 trap cleanup EXIT
-npm run bundle:sidecar:release
-npm pack --ignore-scripts --pack-destination "$out"
+verify_archive() {
+	local archive=$1
+	local extracted="$out/extracted"
+	rm -rf -- "$extracted"
+	mkdir -p "$extracted"
+	tar -xzf "$archive" -C "$extracted"
+	node .deploy/check-package-content.mjs \
+		--root "$extracted/package" \
+		--matrix "$ROOT/.deploy/sidecar-platform-matrix.json" \
+		--archive "$archive"
+}
+if [[ -n "${PREBUILT_PACKAGE_DIR:-}" ]]; then
+	[[ -d "$PREBUILT_PACKAGE_DIR" ]] || {
+		echo "prebuilt package directory is missing: $PREBUILT_PACKAGE_DIR" >&2
+		exit 1
+	}
+	find "$PREBUILT_PACKAGE_DIR" -maxdepth 1 -type f -name '*.tgz' -exec cp -- {} "$out/" \;
+else
+	npm run bundle:sidecar:release
+	node .deploy/verify-sidecar-layout.mjs
+	npm pack --ignore-scripts --pack-destination "$out"
+fi
+mapfile -d '' -t npm_archives < <(find "$out" -maxdepth 1 -type f -name '*.tgz' -print0)
+[[ ${#npm_archives[@]} -eq 1 ]] || {
+	echo "expected exactly one npm package archive" >&2
+	exit 1
+}
+verify_archive "${npm_archives[0]}"
 for manifest in plugins/*/plugin.toml; do
 	[[ -f "$manifest" ]] || continue
 	name=$(basename "$(dirname "$manifest")")

@@ -6,6 +6,7 @@ import test from "node:test"
 import plugin, { applyAgent, commandText, concreteModel } from "../dist/index.js"
 import { loadAgentsAndCommands } from "../dist/discovery.js"
 import { parseFrontmatter, parseMarkdownDocument } from "../dist/frontmatter.js"
+import { parseMcpDocument } from "../dist/mcp.js"
 import { resolveSidecarPath } from "../dist/sidecar.js"
 import { permissionsFor } from "../dist/permissions.js"
 
@@ -97,6 +98,100 @@ test("project sources override global .agents sources", async () => {
     assert.equal(loaded.agents.get("reviewer").body, "project")
     assert.equal(loaded.commands.get("check").body, "Run $ARGUMENTS")
     assert.equal(loaded.skills.get("review").body, "Use this skill")
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("parses current MCP shapes, JSONC syntax, and timeout defaults", () => {
+  const servers = parseMcpDocument(`
+    {
+      // Defaults apply only when a server does not override a value.
+      "mcp": {
+        "timeout": { "startup": 45000, "catalog": 30000, },
+        "servers": {
+          "local-tools": {
+            "type": "local",
+            "command": ["node", "server.js"],
+            "cwd": "./tools",
+            "environment": { "MODE": "test" },
+            "disabled": false,
+            "codemode": true,
+            "timeout": { "execution": 600000 },
+            "protocol": "auto",
+            "pool": false,
+          },
+          "remote-tools": {
+            "type": "remote",
+            "url": "https://example.test/mcp",
+            "headers": { "X-Test": "yes" },
+            "oauth": {
+              "client_id": "client",
+              "client_secret": "secret",
+              "scope": "tools",
+              "callback_port": 43123,
+              "redirect_uri": "http://127.0.0.1/callback",
+              "auth_server_metadata_url": "https://example.test/.well-known/oauth",
+            },
+            "identity": "work",
+            "disabled": true,
+            "codemode": false,
+            "protocol": "2026-07-28",
+            "pool": true,
+          },
+        },
+      },
+    }
+  `)
+  assert.deepEqual(servers.get("local-tools"), {
+    type: "local",
+    command: ["node", "server.js"],
+    cwd: "./tools",
+    environment: { MODE: "test" },
+    disabled: false,
+    codemode: true,
+    timeout: { startup: 45000, catalog: 30000, execution: 600000 },
+    protocol: "auto",
+    pool: false,
+  })
+  assert.equal(servers.get("remote-tools")?.oauth?.client_id, "client")
+  assert.deepEqual(servers.get("remote-tools")?.timeout, { startup: 45000, catalog: 30000 })
+
+  const section = parseMcpDocument('{ "servers": { "section": { "type": "local", "command": ["section"] } } }')
+  assert.deepEqual(section.get("section")?.command, ["section"])
+
+  const direct = parseMcpDocument('{ "direct": { "type": "local", "command": ["direct"] } }')
+  assert.deepEqual(direct.get("direct")?.command, ["direct"])
+
+  const legacy = parseMcpDocument('{ "mcp": { "legacy": { "type": "local", "command": ["legacy"] } } }')
+  assert.deepEqual(legacy.get("legacy")?.command, ["legacy"])
+})
+
+test("loads MCP files with project-over-global precedence", async () => {
+  const root = await mkdtemp(join(tmpdir(), "opencode-agents-dir-mcp-"))
+  const home = join(root, "home")
+  const config = join(home, ".config")
+  const project = join(root, "project")
+  try {
+    await mkdir(join(config, "opencode"), { recursive: true })
+    await mkdir(project, { recursive: true })
+    await writeFile(
+      join(config, "opencode", "mcp.json"),
+      JSON.stringify({
+        servers: {
+          shared: { type: "remote", url: "https://global.test/mcp" },
+          globalOnly: { type: "local", command: ["global"] },
+        },
+      }),
+    )
+    await writeFile(
+      join(project, "mcp.jsonc"),
+      '{\n  // Project config wins over the global source.\n  "servers": {\n    "shared": { "type": "remote", "url": "https://project.test/mcp", },\n    "projectOnly": { "type": "local", "command": ["project"], },\n  },\n}',
+    )
+    const loaded = await loadAgentsAndCommands(project, home, { XDG_CONFIG_HOME: config })
+    assert.equal(loaded.mcp.get("shared")?.url, "https://project.test/mcp")
+    assert.deepEqual(loaded.mcp.get("globalOnly")?.command, ["global"])
+    assert.deepEqual(loaded.mcp.get("projectOnly")?.command, ["project"])
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -213,6 +308,46 @@ test("registers .agents agents and commands through the OpenCode plugin API", as
     }])
     await cleanup()
     assert.deepEqual(registrations.slice(-3), ["skill", "command", "agent"])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("registers mcp.json servers through the public MCP transform", async () => {
+  const root = await mkdtemp(join(tmpdir(), "opencode-agents-dir-mcp-plugin-"))
+  const addedServers = []
+  try {
+    await writeFile(
+      join(root, "mcp.json"),
+      JSON.stringify({
+        servers: {
+          bridge: { type: "local", command: ["bridge-server"] },
+          native: { type: "remote", url: "https://bridge.test/mcp" },
+        },
+      }),
+    )
+    const empty = { list: async () => [], transform: async () => undefined }
+    await plugin.setup({
+      location: { directory: root },
+      options: { global: false },
+      agent: empty,
+      command: empty,
+      skill: empty,
+      mcp: {
+        transform: async (callback) => {
+          callback({
+            list: () => [],
+            get: (name) => name === "native" ? { type: "remote", url: "https://native.test/mcp" } : undefined,
+            set: (name, config) => addedServers.push([name, config]),
+            update: () => undefined,
+            remove: () => undefined,
+          })
+          return undefined
+        },
+      },
+      session: {},
+    })
+    assert.deepEqual(addedServers, [["bridge", { type: "local", command: ["bridge-server"] }]])
   } finally {
     await rm(root, { recursive: true, force: true })
   }

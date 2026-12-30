@@ -14,6 +14,7 @@ This plugin makes an existing `.agents` layout available in OpenCode without mov
 It provides:
 
 - registration through the public agent and command plugin APIs
+- registration of standalone `mcp.json` and `mcp.jsonc` server files through the public MCP transform API
 - project-over-global source precedence
 - precedence for native `.opencode` agents and commands
 - command argument substitution
@@ -59,8 +60,13 @@ The public repository is [github.com/drode1/opencode-agents-dir](https://github.
 - project `.agents/agents/*.md`
 - project `.agents/commands/*.md`
 - global `~/.agents/` and `$XDG_CONFIG_HOME/.agents/` agent and command directories
+- MCP files from global `~/.agents/mcp.json`, `$XDG_CONFIG_HOME/.agents/mcp.json`, `$XDG_CONFIG_HOME/opencode/mcp.json`, and project `.agents/mcp.json`, `.opencode/mcp.json`, or `mcp.json`
 
 Project files with the same name override global files. Native `.opencode/agents` and `.opencode/commands` entries already loaded by OpenCode keep priority over bridge entries.
+
+For MCP, project files override global files and `mcp.jsonc` takes priority over `mcp.json` in the same directory. Native MCP servers already present in OpenCode keep priority over bridge entries. The plugin accepts a full OpenCode config shape (`{ "mcp": { "servers": {...}, "timeout": {...} } }`), an MCP section (`{ "servers": {...}, "timeout": {...} }`), or a direct server map. Comments and trailing commas are supported in JSONC. Root timeout defaults are merged into each server timeout when a server leaves a value unspecified.
+
+The current OpenCode MCP server fields are passed through, including local `command`, `cwd`, and `environment`; remote `url`, `headers`, `oauth`, and `identity`; and shared fields `disabled`, `codemode`, `timeout`, `protocol`, and `pool`. Unknown fields are preserved as well.
 
 The bridge accepts the fields used by the existing `.agents` files:
 
@@ -86,7 +92,20 @@ This compiles the TypeScript source, runs the Node test suite, and verifies that
 
 ## Release
 
-Releases use immutable `vX.Y.Z` tags. The release workflow checks the tagged revision and publishes the npm package archive as a release asset.
+Releases use immutable `vX.Y.Z` tags. The release workflow builds one sidecar artifact per supported target and publishes the verified npm package archive as a release asset.
+
+The common sidecar matrix is:
+
+| Runtime directory | Rust target | Release artifact |
+| --- | --- | --- |
+| `darwin-arm64` | `aarch64-apple-darwin` | `agents-dir-sidecar-darwin-arm64` |
+| `darwin-x64` | `x86_64-apple-darwin` | `agents-dir-sidecar-darwin-x64` |
+| `linux-x64` | `x86_64-unknown-linux-gnu` | `agents-dir-sidecar-linux-x64` |
+| `linux-arm64` | `aarch64-unknown-linux-gnu` | `agents-dir-sidecar-linux-arm64` |
+| `win32-x64` | `x86_64-pc-windows-msvc` | `agents-dir-sidecar-win32-x64` |
+| `win32-arm64` | `aarch64-pc-windows-msvc` | `agents-dir-sidecar-win32-arm64` |
+
+The package job downloads all six artifacts, runs `.deploy/verify-sidecar-layout.mjs`, and checks every sidecar path in the resulting npm archive.
 
 ## License
 
@@ -96,9 +115,9 @@ MIT, see [LICENSE](LICENSE).
 
 The OpenCode adapter keeps registration, file discovery, and process transport in TypeScript. Frontmatter parsing runs in the packaged Rust `agents-dir-sidecar` executable over a line-oriented stdio protocol. The adapter fails fast when the sidecar is unavailable; it does not silently run a duplicate JavaScript parser.
 
-`npm run bundle:sidecar` builds the debug executable and places it at `dist/sidecar/<platform>-<arch>/agents-dir-sidecar`. `npm run bundle:sidecar:release` does the same with a release build. The package file list includes `dist/sidecar`, so the release job creates a package containing the binary built for its runner platform and architecture. The resolver selects the matching `process.platform-process.arch` directory.
+`npm run bundle:sidecar` builds the debug executable and places it at `dist/sidecar/<platform>-<arch>/agents-dir-sidecar`. `npm run bundle:sidecar:release` does the same with a release build. The resolver selects the matching `process.platform-process.arch` directory. Release packaging uses the six-target matrix above and fails closed if a matrix path is absent.
 
-The executable can still be selected explicitly with `OPENCODE_AGENTS_DIR_SIDECAR` for development and tests. Release packaging runs `npm run bundle:sidecar:release` before `npm pack --ignore-scripts`.
+The executable can still be selected explicitly with `OPENCODE_AGENTS_DIR_SIDECAR` for development and tests. Release packaging merges the six matrix artifacts before `npm pack --ignore-scripts`; the local bundle command is for development checks.
 
 The protocol uses one UTF-8 line per request:
 

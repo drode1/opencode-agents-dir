@@ -2,6 +2,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { asString, parseMarkdownDocument } from "./frontmatter.js";
+import { loadMcpServers } from "./mcp.js";
 async function markdownFiles(directory) {
     try {
         const entries = await readdir(directory, { withFileTypes: true });
@@ -87,5 +88,6 @@ export async function loadAgentsAndCommands(projectDirectory, homeDirectory = ho
             skills.set(id, document);
         }
     }
-    return { agents, commands, skills };
+    const mcp = await loadMcpServers(projectDirectory, homeDirectory, environment, options.global !== false);
+    return { agents, commands, skills, mcp };
 }

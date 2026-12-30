@@ -75,7 +75,15 @@ export { applyAgent, commandText, concreteModel };
 export default {
     id: "agents-dir",
     async setup(ctx) {
-        const { agents, commands, skills } = await loadAgentsAndCommands(ctx.location.directory, undefined, undefined, ctx.options);
+        const { agents, commands, skills, mcp } = await loadAgentsAndCommands(ctx.location.directory, undefined, undefined, ctx.options);
+        const mcpRegistration = await ctx.mcp?.transform((editor) => {
+            for (const [name, config] of mcp) {
+                // Native OpenCode MCP servers already present in the editor take precedence.
+                if (editor.get(name))
+                    continue;
+                editor.set(name, config);
+            }
+        });
         const agentRegistration = await ctx.agent.transform((editor) => {
             for (const [name, document] of agents) {
                 // Native .opencode agents already exist in the editor and take precedence.
@@ -126,6 +134,7 @@ export default {
             await skillRegistration?.dispose?.();
             await commandRegistration?.dispose?.();
             await agentRegistration?.dispose?.();
+            await mcpRegistration?.dispose?.();
         };
     },
 };

@@ -2,6 +2,7 @@ import { readdir, readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { asString, parseMarkdownDocument, type MarkdownDocument } from "./frontmatter.js"
+import { loadMcpServers, type McpServerMap } from "./mcp.js"
 
 type Environment = Record<string, string | undefined>
 
@@ -13,6 +14,7 @@ export interface DiscoveryResult {
   agents: Map<string, MarkdownDocument>
   commands: Map<string, MarkdownDocument>
   skills: Map<string, MarkdownDocument>
+  mcp: McpServerMap
 }
 
 async function markdownFiles(directory: string): Promise<string[]> {
@@ -111,5 +113,11 @@ export async function loadAgentsAndCommands(
       skills.set(id, document)
     }
   }
-  return { agents, commands, skills }
+  const mcp = await loadMcpServers(
+    projectDirectory,
+    homeDirectory,
+    environment,
+    options.global !== false,
+  )
+  return { agents, commands, skills, mcp }
 }

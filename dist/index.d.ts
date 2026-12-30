@@ -1,5 +1,6 @@
 import { type DiscoveryOptions } from "./discovery.js";
 import { type MarkdownDocument } from "./frontmatter.js";
+import type { McpServerConfig } from "./mcp.js";
 export interface ConcreteModel {
     providerID: string;
     id: string;
@@ -56,6 +57,13 @@ interface SkillEditor {
     get(id: string): SkillInfo | undefined;
     add(skill: SkillInfo): void;
 }
+interface McpEditor {
+    list(): readonly (readonly [string, McpServerConfig])[];
+    get(name: string): McpServerConfig | undefined;
+    set(name: string, config: McpServerConfig): void;
+    update(name: string, update: (config: McpServerConfig) => void): void;
+    remove(name: string): void;
+}
 interface PluginContext {
     location: {
         directory: string;
@@ -70,6 +78,10 @@ interface PluginContext {
     };
     skill: {
         transform(update: (editor: SkillEditor) => void): Promise<Registration | undefined>;
+    };
+    mcp?: {
+        transform(update: (editor: McpEditor) => void): Promise<Registration | undefined>;
+        reload?(): Promise<void>;
     };
     session: {
         prompt(input: PromptInput & {

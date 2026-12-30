@@ -8,6 +8,17 @@ MANIFEST="$ROOT/.deploy/version-manifest.py"
 : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
 : "${GH_TOKEN:?GH_TOKEN is required}"
 cd "$ROOT"
+verify_archive() {
+	local archive=$1
+	local extracted
+	extracted=$(mktemp -d)
+	tar -xzf "$archive" -C "$extracted"
+	node .deploy/check-package-content.mjs \
+		--root "$extracted/package" \
+		--matrix "$ROOT/.deploy/sidecar-platform-matrix.json" \
+		--archive "$archive"
+	rm -rf -- "$extracted"
+}
 [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]] || {
 	echo 'HEAD does not match the checked commit' >&2
 	exit 1
@@ -43,16 +54,35 @@ if [[ -z "$existing" || "$existing" != "$GITHUB_SHA" ]]; then
 	git tag -a "$tag" "$release_ref" -m "Релиз $tag"
 	git push origin "refs/tags/$tag"
 fi
-out="$RUNNER_TEMP/packages"
-npm run bundle:sidecar:release
-rm -rf -- "$out"
-mkdir -p "$out"
-npm pack --ignore-scripts --pack-destination "$out"
-for manifest in plugins/*/plugin.toml; do
-	[[ -f "$manifest" ]] || continue
-	name=$(basename "$(dirname "$manifest")")
-	(cd plugins && zip -qr "$out/${name}-opencode-plugin-${tag}.zip" "$name")
-done
+if [[ -n "${PREBUILT_PACKAGE_DIR:-}" ]]; then
+	out="$PREBUILT_PACKAGE_DIR"
+	[[ -d "$out" ]] || {
+		echo "prebuilt package directory is missing: $out" >&2
+		exit 1
+	}
+	find "$out" -maxdepth 1 -type f -print -quit | grep -q . || {
+		echo "prebuilt package directory is empty: $out" >&2
+		exit 1
+	}
+else
+	out="$RUNNER_TEMP/packages"
+	npm run bundle:sidecar:release
+	node .deploy/verify-sidecar-layout.mjs
+	rm -rf -- "$out"
+	mkdir -p "$out"
+	npm pack --ignore-scripts --pack-destination "$out"
+	for manifest in plugins/*/plugin.toml; do
+		[[ -f "$manifest" ]] || continue
+		name=$(basename "$(dirname "$manifest")")
+		(cd plugins && zip -qr "$out/${name}-opencode-plugin-${tag}.zip" "$name")
+	done
+fi
+mapfile -d '' -t archives < <(find "$out" -maxdepth 1 -type f -name '*.tgz' -print0)
+[[ ${#archives[@]} -eq 1 ]] || {
+	echo "expected exactly one npm package archive in $out" >&2
+	exit 1
+}
+verify_archive "${archives[0]}"
 body='Автоматический релиз из main'
 if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
 	gh release edit "$tag" -R "$GITHUB_REPOSITORY" --title "$tag" --notes "$body"

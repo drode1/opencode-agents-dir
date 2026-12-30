@@ -14,6 +14,7 @@
 Плагин обеспечивает:
 
 - регистрацию через публичные API агентов и команд
+- регистрацию серверов из отдельных файлов `mcp.json` и `mcp.jsonc` через публичный MCP transform API
 - приоритет проекта над глобальными источниками
 - приоритет нативных агентов и команд `.opencode`
 - подстановку аргументов команд
@@ -59,8 +60,13 @@ Bridge убирает alias `@role` из нативного поля модел�
 - `.agents/agents/*.md` проекта
 - `.agents/commands/*.md` проекта
 - глобальные каталоги `~/.agents/` и `$XDG_CONFIG_HOME/.agents/` для агентов и команд
+- MCP-файлы из `~/.agents/mcp.json`, `$XDG_CONFIG_HOME/.agents/mcp.json`, `$XDG_CONFIG_HOME/opencode/mcp.json`, а также из `.agents/mcp.json`, `.opencode/mcp.json` или `mcp.json` проекта
 
 Проектные файлы с тем же именем перекрывают глобальные. Уже загруженные OpenCode-файлы из `.opencode/agents` и `.opencode/commands` имеют приоритет над bridge-источниками.
+
+Для MCP проектные файлы перекрывают глобальные, а в одном каталоге `mcp.jsonc` имеет приоритет над `mcp.json`. Уже загруженные OpenCode MCP-серверы сохраняют приоритет над bridge-записями. Поддерживаются полная форма конфигурации OpenCode (`{ "mcp": { "servers": {...}, "timeout": {...} } }`), секция MCP (`{ "servers": {...}, "timeout": {...} }`) и прямое отображение серверов. В JSONC разрешены комментарии и завершающие запятые. Значения корневого `timeout` добавляются к таймаутам серверов, если сервер их не указал.
+
+Передаются текущие поля MCP OpenCode: для local — `command`, `cwd`, `environment`; для remote — `url`, `headers`, `oauth`, `identity`; общие — `disabled`, `codemode`, `timeout`, `protocol`, `pool`. Неизвестные поля также сохраняются.
 
 Bridge принимает используемые текущими `.agents` поля:
 
@@ -86,7 +92,20 @@ npm run check
 
 ## Выпуск
 
-Релизы используют неизменяемые теги `vX.Y.Z`. Workflow проверяет ревизию тега и публикует архив npm-пакета как asset выпуска.
+Релизы используют неизменяемые теги `vX.Y.Z`. Workflow собирает отдельный sidecar-артефакт для каждой поддерживаемой цели и публикует проверенный npm-архив как asset выпуска.
+
+Общая матрица sidecar:
+
+| Каталог runtime | Rust target | Release-артефакт |
+| --- | --- | --- |
+| `darwin-arm64` | `aarch64-apple-darwin` | `agents-dir-sidecar-darwin-arm64` |
+| `darwin-x64` | `x86_64-apple-darwin` | `agents-dir-sidecar-darwin-x64` |
+| `linux-x64` | `x86_64-unknown-linux-gnu` | `agents-dir-sidecar-linux-x64` |
+| `linux-arm64` | `aarch64-unknown-linux-gnu` | `agents-dir-sidecar-linux-arm64` |
+| `win32-x64` | `x86_64-pc-windows-msvc` | `agents-dir-sidecar-win32-x64` |
+| `win32-arm64` | `aarch64-pc-windows-msvc` | `agents-dir-sidecar-win32-arm64` |
+
+Шаг упаковки скачивает все шесть артефактов, запускает `.deploy/verify-sidecar-layout.mjs` и проверяет каждый sidecar-путь внутри итогового npm-архива.
 
 ## Лицензия
 
