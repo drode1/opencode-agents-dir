@@ -44,6 +44,7 @@ if [[ -z "$existing" || "$existing" != "$GITHUB_SHA" ]]; then
 	git push origin "refs/tags/$tag"
 fi
 out="$RUNNER_TEMP/packages"
+npm run bundle:sidecar:release
 rm -rf -- "$out"
 mkdir -p "$out"
 npm pack --ignore-scripts --pack-destination "$out"

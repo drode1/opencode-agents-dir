@@ -29,7 +29,7 @@ async function readDocuments(directory) {
     for (const file of await markdownFiles(directory)) {
         const path = join(directory, file);
         try {
-            const document = parseMarkdownDocument(await readFile(path, "utf8"), path);
+            const document = await parseMarkdownDocument(await readFile(path, "utf8"), path);
             if (document)
                 documents.push(document);
         }
@@ -58,7 +58,7 @@ async function readSkillDocuments(root) {
     for (const entry of entries.filter((item) => item.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
         const path = join(directory, entry.name, "SKILL.md");
         try {
-            const document = parseMarkdownDocument(await readFile(path, "utf8"), path);
+            const document = await parseMarkdownDocument(await readFile(path, "utf8"), path);
             if (document)
                 documents.push(document);
         }

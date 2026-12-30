@@ -5,7 +5,7 @@ export interface MarkdownDocument {
     metadata: Metadata;
     body: string;
 }
-export declare function parseMarkdownDocument(content: string, source?: string): MarkdownDocument | undefined;
-export declare function parseFrontmatter(content: string): Metadata | undefined;
+export declare function parseMarkdownDocument(content: string, source?: string): Promise<MarkdownDocument | undefined>;
+export declare function parseFrontmatter(content: string): Promise<Metadata | undefined>;
 export declare function asString(value: unknown): string | undefined;
 export declare function asStringArray(value: unknown): string[];

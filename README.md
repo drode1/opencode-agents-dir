@@ -91,3 +91,19 @@ Releases use immutable `vX.Y.Z` tags. The release workflow checks the tagged rev
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+## Runtime architecture
+
+The OpenCode adapter keeps registration, file discovery, and process transport in TypeScript. Frontmatter parsing runs in the packaged Rust `agents-dir-sidecar` executable over a line-oriented stdio protocol. The adapter fails fast when the sidecar is unavailable; it does not silently run a duplicate JavaScript parser.
+
+`npm run bundle:sidecar` builds the debug executable and places it at `dist/sidecar/<platform>-<arch>/agents-dir-sidecar`. `npm run bundle:sidecar:release` does the same with a release build. The package file list includes `dist/sidecar`, so the release job creates a package containing the binary built for its runner platform and architecture. The resolver selects the matching `process.platform-process.arch` directory.
+
+The executable can still be selected explicitly with `OPENCODE_AGENTS_DIR_SIDECAR` for development and tests. Release packaging runs `npm run bundle:sidecar:release` before `npm pack --ignore-scripts`.
+
+The protocol uses one UTF-8 line per request:
+
+```text
+v1<TAB>parse<TAB>base64(source)<TAB>base64(content)
+```
+
+The response is `v1<TAB>ok<TAB>base64(source)<TAB>base64(body)<TAB>base64(metadata-json)`, `v1<TAB>none`, or a base64-encoded error response. This keeps arbitrary Markdown and paths out of the transport delimiters.

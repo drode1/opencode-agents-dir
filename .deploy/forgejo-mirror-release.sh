@@ -14,6 +14,7 @@ response=$(mktemp)
 assets=$(mktemp)
 cleanup() { rm -rf -- "$out" "$response" "$assets"; }
 trap cleanup EXIT
+npm run bundle:sidecar:release
 npm pack --ignore-scripts --pack-destination "$out"
 for manifest in plugins/*/plugin.toml; do
 	[[ -f "$manifest" ]] || continue

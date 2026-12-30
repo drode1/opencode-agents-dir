@@ -1,3 +1,10 @@
+import { spawn } from "node:child_process"
+import { existsSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+
+import { resolveSidecarPath } from "./sidecar.js"
+
 export type MetadataValue = string | number | boolean | null | MetadataValue[]
 export type Metadata = Record<string, MetadataValue>
 
@@ -7,119 +14,103 @@ export interface MarkdownDocument {
   body: string
 }
 
-function stripComment(value: string): string {
-  let quote = ""
-  for (let index = 0; index < value.length - 1; index += 1) {
-    const char = value[index]
-    if ((char === "\"" || char === "'") && value[index - 1] !== "\\") {
-      if (!quote) quote = char
-      else if (quote === char) quote = ""
-    }
-    if (char === "#" && !quote && /\s/.test(value[index - 1] ?? "")) return value.slice(0, index).trim()
-  }
-  return value.trim()
+interface SidecarResult {
+  kind: "ok" | "none"
+  source?: string
+  body?: string
+  metadata?: Metadata
 }
 
-function scalar(value: string): MetadataValue {
-  const trimmed = stripComment(value)
-  if (!trimmed) return ""
-  if (trimmed === "null" || trimmed === "~") return null
-  if (trimmed === "true") return true
-  if (trimmed === "false") return false
-  if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) return Number(trimmed)
-  if (trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
-    try {
-      return JSON.parse(trimmed) as string
-    } catch {
-      return trimmed.slice(1, -1)
-    }
-  }
-  if (trimmed.startsWith("'") && trimmed.endsWith("'")) return trimmed.slice(1, -1).replace(/''/g, "'")
-  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-    return splitInline(trimmed.slice(1, -1)).filter(Boolean).map(scalar)
-  }
-  return trimmed
+const protocol = "v1"
+const maximumOutputBytes = 16 * 1024 * 1024
+
+function encode(value: string): string {
+  return Buffer.from(value, "utf8").toString("base64")
 }
 
-function splitInline(value: string): string[] {
-  const result: string[] = []
-  let start = 0
-  let quote = ""
-  let depth = 0
-  for (let index = 0; index < value.length; index += 1) {
-    const char = value[index]
-    if ((char === "\"" || char === "'") && value[index - 1] !== "\\") {
-      if (!quote) quote = char
-      else if (quote === char) quote = ""
-    } else if (!quote && (char === "[" || char === "{")) depth += 1
-    else if (!quote && (char === "]" || char === "}")) depth -= 1
-    else if (!quote && char === "," && depth === 0) {
-      result.push(value.slice(start, index).trim())
-      start = index + 1
-    }
+function decode(value: string): string {
+  return Buffer.from(value, "base64").toString("utf8")
+}
+
+function parseResponse(output: string): SidecarResult {
+  const lines = output.trimEnd().split(/\r?\n/)
+  if (lines.length !== 1) throw new Error("opencode-agents-dir sidecar returned an invalid response")
+  const fields = lines[0].split("\t")
+  if (fields[0] !== protocol) throw new Error("opencode-agents-dir sidecar returned an invalid protocol version")
+
+  if (fields[1] === "none" && fields.length === 2) return { kind: "none" }
+  if (fields[1] === "error" && fields.length === 3) {
+    throw new Error("opencode-agents-dir Rust sidecar rejected the request")
   }
-  result.push(value.slice(start).trim())
-  return result
-}
-
-// Supports the block scalars used for long descriptions: ">" and "|" with optional chomping.
-function blockScalar(style: string, lines: string[]): string {
-  const indent = Math.min(...lines.filter((line) => line.trim()).map((line) => line.search(/\S/)))
-  const content = lines.map((line) => line.slice(indent).trimEnd()).join("\n").replace(/\n+$/, "")
-  const text = style.startsWith(">")
-    ? content.replace(/([^\n])\n(\n*)(?=[^\n])/g, (_, char: string, breaks: string) => char + (breaks || " "))
-    : content
-  return style.endsWith("-") || !text ? text : `${text}\n`
-}
-
-function parseHeader(header: string): Metadata {
-  const result: Metadata = {}
-  const lines = header.split(/\r?\n/)
-  let currentKey: string | undefined
-  for (let index = 0; index < lines.length; index += 1) {
-    const rawLine = lines[index]
-    if (!rawLine.trim() || rawLine.trim().startsWith("#")) continue
-    const list = /^\s*-\s+(.*)$/.exec(rawLine)
-    if (list && currentKey) {
-      if (!Array.isArray(result[currentKey])) result[currentKey] = []
-      ;(result[currentKey] as MetadataValue[]).push(scalar(list[1]))
-      continue
-    }
-    const autoinvoke = /^\s+["']?opencode\/autoinvoke["']?\s*:\s*(.*?)\s*$/.exec(rawLine)
-    if (autoinvoke && currentKey === "metadata") {
-      result["opencode/autoinvoke"] = scalar(autoinvoke[1])
-      continue
-    }
-    const field = /^([A-Za-z0-9_-]+)\s*:\s*(.*?)\s*$/.exec(rawLine)
-    if (!field) continue
-    currentKey = field[1]
-    const style = stripComment(field[2])
-    if (/^[>|][+-]?$/.test(style)) {
-      const block: string[] = []
-      while (index + 1 < lines.length && (!lines[index + 1].trim() || /^\s/.test(lines[index + 1]))) {
-        index += 1
-        block.push(lines[index])
-      }
-      result[currentKey] = blockScalar(style, block)
-      continue
-    }
-    result[currentKey] = field[2] ? scalar(field[2]) : []
+  if (fields[1] !== "ok" || fields.length !== 5) {
+    throw new Error("opencode-agents-dir sidecar returned an invalid response")
   }
-  return result
-}
 
-export function parseMarkdownDocument(content: string, source = ""): MarkdownDocument | undefined {
-  const match = /^---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)(?:\r?\n|$)/.exec(content)
-  if (!match) return
+  const metadata = JSON.parse(decode(fields[4])) as unknown
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
+    throw new Error("opencode-agents-dir sidecar returned invalid metadata")
+  }
   return {
-    source,
-    metadata: parseHeader(match[1]),
-    body: content.slice(match[0].length).trim(),
+    kind: "ok",
+    source: decode(fields[2]),
+    body: decode(fields[3]),
+    metadata: metadata as Metadata,
   }
 }
 
-export function parseFrontmatter(content: string): Metadata | undefined {
-  return parseMarkdownDocument(content)?.metadata
+async function invokeSidecar(content: string, source: string): Promise<SidecarResult> {
+  const child = spawn(resolveSidecarPath(), [], { stdio: ["pipe", "pipe", "pipe"] })
+  return await new Promise<SidecarResult>((resolve, reject) => {
+    let output = ""
+    let settled = false
+
+    const fail = (error: Error) => {
+      if (settled) return
+      settled = true
+      child.kill()
+      reject(error)
+    }
+
+    child.on("error", () => fail(new Error("opencode-agents-dir Rust sidecar failed to start")))
+    child.stdout.setEncoding("utf8")
+    child.stdout.on("data", (chunk: string) => {
+      output += chunk
+      if (Buffer.byteLength(output, "utf8") > maximumOutputBytes) {
+        fail(new Error("opencode-agents-dir sidecar response is too large"))
+      }
+    })
+    child.stderr.resume()
+    child.on("close", (code) => {
+      if (settled) return
+      if (code !== 0) {
+        fail(new Error("opencode-agents-dir Rust sidecar exited unexpectedly"))
+        return
+      }
+      try {
+        settled = true
+        resolve(parseResponse(output))
+      } catch (error) {
+        settled = true
+        reject(error instanceof Error ? error : new Error("invalid sidecar response"))
+      }
+    })
+
+    child.stdin.end(`${protocol}\tparse\t${encode(source)}\t${encode(content)}\n`)
+  })
+}
+
+export async function parseMarkdownDocument(content: string, source = ""): Promise<MarkdownDocument | undefined> {
+  const result = await invokeSidecar(content, source)
+  if (result.kind === "none") return
+  return {
+    source: result.source ?? source,
+    metadata: result.metadata ?? {},
+    body: result.body ?? "",
+  }
+}
+
+export async function parseFrontmatter(content: string): Promise<Metadata | undefined> {
+  return (await parseMarkdownDocument(content))?.metadata
 }
 
 export function asString(value: unknown): string | undefined {

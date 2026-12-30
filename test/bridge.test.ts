@@ -6,10 +6,11 @@ import test from "node:test"
 import plugin, { applyAgent, commandText, concreteModel } from "../dist/index.js"
 import { loadAgentsAndCommands } from "../dist/discovery.js"
 import { parseFrontmatter, parseMarkdownDocument } from "../dist/frontmatter.js"
+import { resolveSidecarPath } from "../dist/sidecar.js"
 import { permissionsFor } from "../dist/permissions.js"
 
-test("parses Markdown frontmatter and keeps the body as the system prompt", () => {
-  const document = parseMarkdownDocument([
+test("parses Markdown frontmatter and keeps the body as the system prompt", async () => {
+  const document = await parseMarkdownDocument([
     "---",
     "name: reviewer",
     'description: "Review: carefully"',
@@ -35,14 +36,14 @@ test("parses Markdown frontmatter and keeps the body as the system prompt", () =
     spawns: ["child-agent"],
   })
   assert.equal(document.body, "# Review\n\nInspect the patch.")
-  assert.deepEqual(parseFrontmatter("no frontmatter"), undefined)
+  assert.deepEqual(await parseFrontmatter("no frontmatter"), undefined)
 })
 
-test("parses block scalar descriptions", () => {
-  const parse = (style) => parseFrontmatter(`---\ndescription: ${style}\n  First line\n  second: line\n\n  Next\nname: demo\n---\n`)
-  assert.deepEqual(parse(">"), { description: "First line second: line\nNext\n", name: "demo" })
-  assert.deepEqual(parse(">-"), { description: "First line second: line\nNext", name: "demo" })
-  assert.deepEqual(parse("|"), { description: "First line\nsecond: line\n\nNext\n", name: "demo" })
+test("parses block scalar descriptions", async () => {
+  const parse = async (style) => parseFrontmatter(`---\ndescription: ${style}\n  First line\n  second: line\n\n  Next\nname: demo\n---\n`)
+  assert.deepEqual(await parse(">"), { description: "First line second: line\nNext\n", name: "demo" })
+  assert.deepEqual(await parse(">-"), { description: "First line second: line\nNext", name: "demo" })
+  assert.deepEqual(await parse("|"), { description: "First line\nsecond: line\n\nNext\n", name: "demo" })
 })
 
 test("keeps skills hidden from automatic invocation", async () => {
@@ -213,6 +214,30 @@ test("registers .agents agents and commands through the OpenCode plugin API", as
     await cleanup()
     assert.deepEqual(registrations.slice(-3), ["skill", "command", "agent"])
   } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+
+test("dist runtime invokes the packaged Rust sidecar", async () => {
+  const root = await mkdtemp(join(tmpdir(), "opencode-agents-dir-sidecar-"))
+  const executable = process.platform === "win32" ? "agents-dir-sidecar.exe" : "agents-dir-sidecar"
+  const binary = join(process.cwd(), "dist", "sidecar", `${process.platform}-${process.arch}`, executable)
+  const previous = process.env.OPENCODE_AGENTS_DIR_SIDECAR
+  delete process.env.OPENCODE_AGENTS_DIR_SIDECAR
+  try {
+    assert.equal(resolveSidecarPath(), binary)
+    await mkdir(join(root, ".agents", "agents"), { recursive: true })
+    await writeFile(
+      join(root, ".agents", "agents", "reviewer.md"),
+      "---\nname: reviewer\ndescription: Rust sidecar\n---\nLoaded through the packaged Rust parser",
+    )
+    const loaded = await loadAgentsAndCommands(root, root, { XDG_CONFIG_HOME: join(root, "config") }, { global: false })
+    assert.equal(loaded.agents.get("reviewer")?.metadata.description, "Rust sidecar")
+    assert.equal(loaded.agents.get("reviewer")?.body, "Loaded through the packaged Rust parser")
+  } finally {
+    if (previous === undefined) delete process.env.OPENCODE_AGENTS_DIR_SIDECAR
+    else process.env.OPENCODE_AGENTS_DIR_SIDECAR = previous
     await rm(root, { recursive: true, force: true })
   }
 })
