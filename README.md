@@ -31,11 +31,13 @@ Add a versioned `git+ssh` plugin reference to the global `~/.config/opencode/ope
 {
   "plugins": [
     {
-      "package": "git+ssh://git@github.com/drode1/opencode-agents-dir.git#v1.2.1"
+      "package": "git+ssh://git@github.com/drode1/opencode-agents-dir.git#v1.3.0"
     }
   ]
 }
 ```
+
+The tag holds the sidecar for macOS on Apple Silicon and for Linux x64. On another platform the plugin does not load; take the package archive from the release there.
 
 Restart OpenCode after changing the plugin configuration. Put this plugin before `opencode-roles` when agents use model aliases:
 
@@ -52,13 +54,13 @@ The public repository is [github.com/drode1/opencode-agents-dir](https://github.
 
 ## Rollback
 
-Rollback changes only the versioned `git+ssh` ref in the global `~/.config/opencode/opencode.json` `plugins` list. Select an earlier immutable release tag and restart OpenCode:
+Rollback changes only the versioned `git+ssh` ref in the global `~/.config/opencode/opencode.json` `plugins` list. Select an earlier immutable release tag and restart OpenCode. Versions 1.1.0 to 1.2.1 have no sidecar in the tag and do not work from Git:
 
 ```json
 {
   "plugins": [
     {
-      "package": "git+ssh://git@github.com/drode1/opencode-agents-dir.git#v1.2.0"
+      "package": "git+ssh://git@github.com/drode1/opencode-agents-dir.git#v1.2.2"
     }
   ]
 }
@@ -87,6 +89,8 @@ The bridge accepts the agent fields used by current OpenCode configuration:
 - `hidden`, `disabled`, `steps`, `color`
 - `permissions` as OpenCode rules, including block YAML lists of rule maps
 - `request` with nested `headers` and `body` maps
+
+`tools` and `spawns` must be YAML lists. A plain string such as `tools: read, grep` sets no restrictions.
 
 Commands accept `name`, `description`, `agent`, `model`, `subtask` or `subagent`, and `user-invocable`. In command bodies, `$ARGUMENTS` inserts the full argument text, `$1` through `$N` insert positional arguments, the highest placeholder captures the remaining arguments, and the raw input is appended when a template has no placeholders. `!` followed by a backtick-quoted shell command is evaluated in the project directory after argument substitution. A command with `subtask: true` or `subagent: true` creates a child session through the public session API, and `agent` and `model` switch the active session before prompting.
 
@@ -121,7 +125,9 @@ Validate every endpoint input.
 
 Set `"options": { "rules": false }` on the plugin entry to leave rules alone. File rules need an OpenCode with the `experimental.step` session hook (checked on 2.7.0).
 
-Files are loaded when the OpenCode server starts. Restart the server after changing a source file.
+Files are loaded when the OpenCode server starts. Restart the server after changing a source file. A file that cannot be read is skipped with a line in the server log.
+
+Frontmatter is read as YAML without anchors, tags and lists nested on one line (`- - item`).
 
 OpenCode-native `.opencode` features stay outside this bridge: native agents, commands, and config keep precedence, while themes, `tui.json`, glossaries, `tool/`, `plugins/`, `env.d.ts`, system and managed configuration, URL skill sources, and live reload are handled by OpenCode or not provided by this plugin.
 
@@ -137,7 +143,7 @@ When a file contains `permissions`, the plugin passes those OpenCode rules throu
 npm run check
 ```
 
-This compiles the TypeScript source, runs the Node test suite, and verifies that the release version manifest matches `package.json` and `package-lock.json`.
+This checks that the sidecars in Git match the Rust sources, compiles the TypeScript source, runs the Node and Rust tests and clippy, and verifies that the release version manifest matches `package.json` and `package-lock.json`.
 
 ## Release
 
@@ -164,7 +170,9 @@ MIT, see [LICENSE](LICENSE).
 
 The OpenCode adapter keeps registration, file discovery, and process transport in TypeScript. Frontmatter parsing runs in the packaged Rust `agents-dir-sidecar` executable over a line-oriented stdio protocol. The adapter fails fast when the sidecar is unavailable; it does not silently run a duplicate JavaScript parser.
 
-`npm run bundle:sidecar` builds the debug executable and places it at `dist/sidecar/<platform>-<arch>/agents-dir-sidecar`. `npm run bundle:sidecar:release` does the same with a release build. The resolver selects the matching `process.platform-process.arch` directory. Release packaging uses the six-target matrix above and fails closed if a matrix path is absent.
+One sidecar process reads all files of a session's sources, one request at a time, and exits. If it dies or does not answer within 30 seconds, only the current file is skipped and the next one gets a new process.
+
+`npm run bundle:sidecar` makes a release build for this machine and places it at `dist/sidecar/<platform>-<arch>/agents-dir-sidecar`. The resolver selects the matching `process.platform-process.arch` directory. Release packaging uses the six-target matrix above and fails closed if a matrix path is absent.
 
 The executable can still be selected explicitly with `OPENCODE_AGENTS_DIR_SIDECAR` for development and tests. Release packaging merges the six matrix artifacts before `npm pack --ignore-scripts`; the local bundle command is for development checks.
 

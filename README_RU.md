@@ -31,11 +31,13 @@
 {
   "plugins": [
     {
-      "package": "git+ssh://git@github.com/drode1/opencode-agents-dir.git#v1.2.1"
+      "package": "git+ssh://git@github.com/drode1/opencode-agents-dir.git#v1.3.0"
     }
   ]
 }
 ```
+
+В теге лежит sidecar для macOS на Apple Silicon и для Linux x64. На другой платформе плагин из тега не загрузится, там берите архив пакета из выпуска.
 
 После изменения конфигурации перезапустите OpenCode. Если агенты используют alias моделей, разместите этот плагин перед `opencode-roles`:
 
@@ -52,13 +54,13 @@ Bridge убирает alias `@role` из нативного поля модел�
 
 ## Откат
 
-Для отката измените только версионированную `git+ssh`-ссылку в списке `plugins` глобального `~/.config/opencode/opencode.json`. Укажите предыдущий неизменяемый тег выпуска и перезапустите OpenCode:
+Для отката измените только версионированную `git+ssh`-ссылку в списке `plugins` глобального `~/.config/opencode/opencode.json`. Укажите предыдущий неизменяемый тег выпуска и перезапустите OpenCode. В тегах с 1.1.0 по 1.2.1 нет sidecar, из Git они не работают:
 
 ```json
 {
   "plugins": [
     {
-      "package": "git+ssh://git@github.com/drode1/opencode-agents-dir.git#v1.2.0"
+      "package": "git+ssh://git@github.com/drode1/opencode-agents-dir.git#v1.2.2"
     }
   ]
 }
@@ -87,6 +89,8 @@ Bridge принимает поля агентов текущей конфигу�
 - `hidden`, `disabled`, `steps`, `color`
 - `permissions` в формате правил OpenCode, включая блочные YAML-списки map-правил
 - `request` с вложенными map `headers` и `body`
+
+`tools` и `spawns` должны быть YAML-списками. Строка вида `tools: read, grep` ничего не ограничивает.
 
 Команды принимают `name`, `description`, `agent`, `model`, `subtask` или `subagent`, а также `user-invocable`. В теле команды `$ARGUMENTS` вставляет весь текст аргументов, `$1`-`$N` вставляют позиционные аргументы, последний placeholder захватывает оставшиеся аргументы, а исходный ввод добавляется, если в template нет placeholder. `!` с командой в обратных кавычках вычисляется в каталоге проекта после подстановки аргументов. Команда с `subtask: true` или `subagent: true` создаёт дочернюю сессию через публичный session API, а `agent` и `model` переключают активную сессию перед запросом.
 
@@ -121,7 +125,9 @@ paths:
 
 Чтобы не трогать правила, задайте в записи плагина `"options": { "rules": false }`. Правилам для файлов нужен OpenCode с session hook `experimental.step` (проверено на 2.7.0).
 
-Файлы загружаются при запуске сервера OpenCode. После изменения исходного файла перезапустите сервер.
+Файлы загружаются при запуске сервера OpenCode. После изменения исходного файла перезапустите сервер. Файл, который не удалось прочитать, пропускается с записью в журнале сервера.
+
+Frontmatter читается как YAML без якорей, тегов и списков, вложенных в одну строку (`- - item`).
 
 Нативные возможности `.opencode` остаются вне этого bridge: нативные агенты, команды и конфигурация сохраняют приоритет, а темы, `tui.json`, глоссарии, `tool/`, `plugins/`, `env.d.ts`, системная и управляемая конфигурация, URL-источники skills и live reload обрабатываются OpenCode или не предоставляются этим плагином.
 
@@ -137,7 +143,7 @@ paths:
 npm run check
 ```
 
-Команда компилирует TypeScript, запускает тесты Node и проверяет совпадение версии выпуска с `package.json` и `package-lock.json`.
+Команда проверяет, что sidecar в Git собраны из текущих исходников Rust, компилирует TypeScript, запускает тесты Node и Rust и clippy, а также проверяет совпадение версии выпуска с `package.json` и `package-lock.json`.
 
 ## Выпуск
 
