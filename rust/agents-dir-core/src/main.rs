@@ -46,13 +46,13 @@ fn handle_request(line: &str) -> String {
         Err(_) => return error_response("content is not UTF-8"),
     };
 
-    let Some(document) = parse_markdown_document(&content, source) else {
+    let Some(document) = parse_markdown_document(&content) else {
         return format!("{PROTOCOL}\tnone");
     };
 
     format!(
         "{PROTOCOL}\tok\t{}\t{}\t{}",
-        encode_base64(document.source.to_string_lossy().as_bytes()),
+        encode_base64(source.as_bytes()),
         encode_base64(document.body.as_bytes()),
         encode_base64(metadata_json(&document.metadata).as_bytes()),
     )
