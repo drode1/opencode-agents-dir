@@ -217,23 +217,36 @@ test("sends each rule once per session and again after compaction", async () => 
 })
 
 test("keeps agents when OpenCode has no hooks for rules", async (t) => {
-  const root = await tree({ ".agents/rules/a.md": "Text", ".agents/agents/one.md": "---\nname: one\n---\nOne" })
+  const root = await tree({ ".agents/rules/a.md": "Text", ".agents/rules/ts.md": "---\npaths: '*.ts'\n---\nTs", ".agents/agents/one.md": "---\nname: one\n---\nOne" })
   const agents = []
   const none = { list: async () => [], transform: async () => undefined }
   t.mock.method(console, "warn", () => {})
   try {
-    for (const session of [{}, { hook: async () => Promise.reject(new Error("unknown hook")) }]) {
-      await plugin.setup({
+    let disposed = 0
+    const partial = async (name) => {
+      if (name === "experimental.step") throw new Error("unknown hook")
+      return { dispose: () => void disposed++ }
+    }
+    for (const session of [
+      {},
+      { hook: async () => Promise.reject(new Error("unknown hook")) },
+      { hook: partial, context: async () => [] },
+    ]) {
+      const dispose = await plugin.setup({
         location: { directory: root },
         options: { global: false },
         agent: { transform: async (callback) => callback({ get: () => undefined, update: (name) => agents.push(name) }) },
         command: none,
         skill: none,
+        tool: { hook: partial },
         session,
       })
+      await dispose()
     }
-    assert.deepEqual(agents, ["one", "one"])
-    assert.equal(console.warn.mock.callCount(), 1)
+    assert.deepEqual(agents, ["one", "one", "one"])
+    assert.equal(console.warn.mock.callCount(), 2)
+    // The hooks that did register go away with the plugin.
+    assert.equal(disposed, 4)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

@@ -304,26 +304,31 @@ async function existingCommandNames(ctx: PluginContext): Promise<Set<string>> {
  * Session-wide rules join the system prompt with the same text on every request. A rule for certain files arrives as a
  * new message before the model step that follows the read or edit, so the prompt prefix stays cached.
  */
-async function registerRules(ctx: PluginContext, rules: readonly Rule[]): Promise<(Registration | undefined)[]> {
+async function registerRules(
+  ctx: PluginContext,
+  rules: readonly Rule[],
+  registrations: (Registration | undefined)[],
+): Promise<void> {
   const { session, tool } = ctx
-  if (rules.length === 0 || !session.hook) return []
+  if (rules.length === 0 || !session.hook) return
   const always = rules.filter((rule) => !rule.patterns)
   const scoped = rules.filter((rule) => rule.patterns)
-  const registrations: (Registration | undefined)[] = []
   /** Rules OpenCode already sends itself, for example from `instructions` in its config. */
   const native = new Map<string, Set<Rule>>()
   const touched = new Map<string, Set<Rule>>()
 
   const request = (event: SessionRequest): void => {
     const text = event.system.map((part) => part.text ?? "").join("\n")
-    native.set(event.sessionID, new Set(scoped.filter((rule) => text.includes(rule.body))))
+    const known = scoped.filter((rule) => text.includes(rule.body))
+    if (known.length > 0) native.set(event.sessionID, new Set(known))
+    else native.delete(event.sessionID)
     const missing = always.filter((rule) => !text.includes(rule.body))
     if (missing.length > 0) event.system.push({ type: "text", text: renderRules(missing) })
   }
   for (const name of ["context", "compaction", "generate"] as const) {
     registrations.push(await session.hook(name, request))
   }
-  if (scoped.length === 0 || !tool || !session.context) return registrations
+  if (scoped.length === 0 || !tool || !session.context) return
 
   registrations.push(
     await tool.hook("execute.after", async (event) => {
@@ -333,6 +338,8 @@ async function registerRules(ctx: PluginContext, rules: readonly Rule[]): Promis
       const added = matched.filter((rule) => !native.get(event.sessionID)?.has(rule))
       if (added.length > 0) touched.set(event.sessionID, new Set([...(touched.get(event.sessionID) ?? []), ...added]))
     }),
+  )
+  registrations.push(
     await session.hook("experimental.step", async (event) => {
       const pending = touched.get(event.sessionID)
       if (!pending) return
@@ -348,7 +355,6 @@ async function registerRules(ctx: PluginContext, rules: readonly Rule[]): Promis
       })
     }),
   )
-  return registrations
 }
 
 export { applyAgent, commandText, concreteModel, evaluateCommandTemplate }
@@ -438,10 +444,11 @@ export default {
         })
       }
     })
-    const ruleRegistrations = await registerRules(ctx, rules).catch((error: unknown) => {
+    const ruleRegistrations: (Registration | undefined)[] = []
+    await registerRules(ctx, rules, ruleRegistrations).catch((error: unknown) => {
       // Rules are an addition: agents, commands and skills keep working on an OpenCode without these hooks.
-      console.warn(`agents-dir: rules are off: ${error instanceof Error ? error.message : String(error)}`)
-      return []
+      const missing = ruleRegistrations.length > 0 ? "rules for files" : "rules"
+      console.warn(`agents-dir: ${missing} are off: ${error instanceof Error ? error.message : String(error)}`)
     })
     return async () => {
       for (const registration of ruleRegistrations.reverse()) await registration?.dispose?.()

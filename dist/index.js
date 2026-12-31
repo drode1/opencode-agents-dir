@@ -167,19 +167,22 @@ async function existingCommandNames(ctx) {
  * Session-wide rules join the system prompt with the same text on every request. A rule for certain files arrives as a
  * new message before the model step that follows the read or edit, so the prompt prefix stays cached.
  */
-async function registerRules(ctx, rules) {
+async function registerRules(ctx, rules, registrations) {
     const { session, tool } = ctx;
     if (rules.length === 0 || !session.hook)
-        return [];
+        return;
     const always = rules.filter((rule) => !rule.patterns);
     const scoped = rules.filter((rule) => rule.patterns);
-    const registrations = [];
     /** Rules OpenCode already sends itself, for example from `instructions` in its config. */
     const native = new Map();
     const touched = new Map();
     const request = (event) => {
         const text = event.system.map((part) => part.text ?? "").join("\n");
-        native.set(event.sessionID, new Set(scoped.filter((rule) => text.includes(rule.body))));
+        const known = scoped.filter((rule) => text.includes(rule.body));
+        if (known.length > 0)
+            native.set(event.sessionID, new Set(known));
+        else
+            native.delete(event.sessionID);
         const missing = always.filter((rule) => !text.includes(rule.body));
         if (missing.length > 0)
             event.system.push({ type: "text", text: renderRules(missing) });
@@ -188,7 +191,7 @@ async function registerRules(ctx, rules) {
         registrations.push(await session.hook(name, request));
     }
     if (scoped.length === 0 || !tool || !session.context)
-        return registrations;
+        return;
     registrations.push(await tool.hook("execute.after", async (event) => {
         if (event.status !== "completed")
             return;
@@ -197,7 +200,8 @@ async function registerRules(ctx, rules) {
         const added = matched.filter((rule) => !native.get(event.sessionID)?.has(rule));
         if (added.length > 0)
             touched.set(event.sessionID, new Set([...(touched.get(event.sessionID) ?? []), ...added]));
-    }), await session.hook("experimental.step", async (event) => {
+    }));
+    registrations.push(await session.hook("experimental.step", async (event) => {
         const pending = touched.get(event.sessionID);
         if (!pending)
             return;
@@ -213,7 +217,6 @@ async function registerRules(ctx, rules) {
             metadata: rulesMetadata(added),
         });
     }));
-    return registrations;
 }
 export { applyAgent, commandText, concreteModel, evaluateCommandTemplate };
 export default {
@@ -303,10 +306,11 @@ export default {
                 });
             }
         });
-        const ruleRegistrations = await registerRules(ctx, rules).catch((error) => {
+        const ruleRegistrations = [];
+        await registerRules(ctx, rules, ruleRegistrations).catch((error) => {
             // Rules are an addition: agents, commands and skills keep working on an OpenCode without these hooks.
-            console.warn(`agents-dir: rules are off: ${error instanceof Error ? error.message : String(error)}`);
-            return [];
+            const missing = ruleRegistrations.length > 0 ? "rules for files" : "rules";
+            console.warn(`agents-dir: ${missing} are off: ${error instanceof Error ? error.message : String(error)}`);
         });
         return async () => {
             for (const registration of ruleRegistrations.reverse())
