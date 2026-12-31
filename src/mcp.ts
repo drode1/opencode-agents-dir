@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { reportSkipped } from "./report.js"
 
 export interface McpTimeoutConfig {
   startup?: number
@@ -142,7 +143,13 @@ function stripTrailingCommas(input: string): string {
 }
 
 export function parseJsonc(input: string): unknown {
-  return JSON.parse(stripTrailingCommas(stripJsonComments(input))) as unknown
+  const json = stripTrailingCommas(stripJsonComments(input.replace(/^\uFEFF/, "")))
+  try {
+    return JSON.parse(json) as unknown
+  } catch {
+    // The parser's own message quotes the text around the mistake, and that can be a token.
+    throw new Error("it is not valid JSON")
+  }
 }
 
 const reservedDirectKeys = new Set(["$schema", "mcp", "servers", "timeout"])
@@ -211,8 +218,8 @@ export function mcpSourceFiles(
 async function readMcpFile(path: string): Promise<McpServerMap> {
   try {
     return parseMcpDocument(await readFile(path, "utf8"))
-  } catch {
-    // A missing or malformed source must not stop the other sources.
+  } catch (error) {
+    reportSkipped(path, error)
     return new Map()
   }
 }

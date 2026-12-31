@@ -241,6 +241,23 @@ test("loads MCP files with project-over-global precedence", async () => {
   }
 })
 
+test("names a broken MCP file in the log without its contents", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "opencode-agents-dir-mcp-broken-"))
+  const warn = t.mock.method(console, "warn", () => {})
+  try {
+    await writeFile(join(root, "mcp.json"), '{ "servers": { "a": { "headers": { "Authorization": SECRET } } } }')
+    await writeFile(join(root, "mcp.jsonc"), '\uFEFF{ "b": { "type": "local", "command": ["b"] } }')
+    const loaded = await loadAgentsAndCommands(root, root, {}, { global: false })
+    assert.deepEqual([...loaded.mcp.keys()], ["b"])
+    const lines = warn.mock.calls.map((call) => call.arguments.join(" "))
+    assert.equal(lines.length, 1)
+    assert.ok(lines[0].includes(join(root, "mcp.json")))
+    assert.ok(!lines[0].includes("SECRET"))
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test("ignores AGENTS.md at the root of every .agents source", async () => {
   const root = await mkdtemp(join(tmpdir(), "opencode-agents-dir-root-"))
   const home = join(root, "home")

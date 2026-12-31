@@ -3,6 +3,7 @@ import { homedir } from "node:os"
 import { basename, dirname, join, relative, sep } from "node:path"
 import { asString, parseMarkdownDocument, type MarkdownDocument } from "./frontmatter.js"
 import { loadMcpServers, type McpServerMap } from "./mcp.js"
+import { reportSkipped } from "./report.js"
 import { insideDirectory, ruleScope, type Rule } from "./rules.js"
 
 type Environment = Record<string, string | undefined>
@@ -120,12 +121,6 @@ async function markdownFiles(root: string, extension = /\.md$/i): Promise<string
 function relativeDocumentName(root: string, path: string): string {
   const value = relative(root, path).replaceAll(sep, "/")
   return value.replace(/\.md$/i, "")
-}
-
-/** One bad file must not stop the other sources, but it must not vanish silently either. */
-function reportSkipped(path: string, error: unknown): void {
-  if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return
-  console.warn(`agents-dir: skipped ${path}: ${error instanceof Error ? error.message : String(error)}`)
 }
 
 async function readDocuments(directory: string): Promise<{ name: string; document: MarkdownDocument }[]> {

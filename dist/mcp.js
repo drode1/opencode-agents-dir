@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { reportSkipped } from "./report.js";
 export function isRecord(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -99,7 +100,14 @@ function stripTrailingCommas(input) {
     return output;
 }
 export function parseJsonc(input) {
-    return JSON.parse(stripTrailingCommas(stripJsonComments(input)));
+    const json = stripTrailingCommas(stripJsonComments(input.replace(/^\uFEFF/, "")));
+    try {
+        return JSON.parse(json);
+    }
+    catch {
+        // The parser's own message quotes the text around the mistake, and that can be a token.
+        throw new Error("it is not valid JSON");
+    }
 }
 const reservedDirectKeys = new Set(["$schema", "mcp", "servers", "timeout"]);
 function serverEntries(value) {
@@ -158,8 +166,8 @@ async function readMcpFile(path) {
     try {
         return parseMcpDocument(await readFile(path, "utf8"));
     }
-    catch {
-        // A missing or malformed source must not stop the other sources.
+    catch (error) {
+        reportSkipped(path, error);
         return new Map();
     }
 }

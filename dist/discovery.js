@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { asString, parseMarkdownDocument } from "./frontmatter.js";
 import { loadMcpServers } from "./mcp.js";
+import { reportSkipped } from "./report.js";
 import { insideDirectory, ruleScope } from "./rules.js";
 const ignoredDirectories = new Set(["node_modules"]);
 function unique(values) {
@@ -97,12 +98,6 @@ async function markdownFiles(root, extension = /\.md$/i) {
 function relativeDocumentName(root, path) {
     const value = relative(root, path).replaceAll(sep, "/");
     return value.replace(/\.md$/i, "");
-}
-/** One bad file must not stop the other sources, but it must not vanish silently either. */
-function reportSkipped(path, error) {
-    if (error?.code === "ENOENT")
-        return;
-    console.warn(`agents-dir: skipped ${path}: ${error instanceof Error ? error.message : String(error)}`);
 }
 async function readDocuments(directory) {
     const documents = [];
