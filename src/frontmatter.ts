@@ -1,7 +1,4 @@
-import { spawn } from "node:child_process"
-import { existsSync } from "node:fs"
-import { dirname, join } from "node:path"
-import { fileURLToPath } from "node:url"
+import { spawn, type ChildProcess } from "node:child_process"
 
 import { resolveSidecarPath } from "./sidecar.js"
 
@@ -14,15 +11,9 @@ export interface MarkdownDocument {
   body: string
 }
 
-interface SidecarResult {
-  kind: "ok" | "none"
-  source?: string
-  body?: string
-  metadata?: Metadata
-}
-
 const protocol = "v1"
-const maximumOutputBytes = 16 * 1024 * 1024
+/** Long enough for macOS to check a new program before its first run. */
+const responseTimeout = 30_000
 
 function encode(value: string): string {
   return Buffer.from(value, "utf8").toString("base64")
@@ -32,91 +23,81 @@ function decode(value: string): string {
   return Buffer.from(value, "base64").toString("utf8")
 }
 
-function parseResponse(output: string): SidecarResult {
-  const lines = output.trimEnd().split(/\r?\n/)
-  if (lines.length !== 1) throw new Error("opencode-agents-dir sidecar returned an invalid response")
-  const fields = lines[0].split("\t")
+function parseResponse(line: string): MarkdownDocument | undefined {
+  const fields = line.split("\t")
   if (fields[0] !== protocol) throw new Error("opencode-agents-dir sidecar returned an invalid protocol version")
-
-  if (fields[1] === "none" && fields.length === 2) return { kind: "none" }
+  if (fields[1] === "none" && fields.length === 2) return
   if (fields[1] === "error" && fields.length === 3) {
-    throw new Error("opencode-agents-dir Rust sidecar rejected the request")
+    throw new Error(`opencode-agents-dir Rust sidecar rejected the request: ${decode(fields[2]!)}`)
   }
   if (fields[1] !== "ok" || fields.length !== 5) {
     throw new Error("opencode-agents-dir sidecar returned an invalid response")
   }
-
-  const metadata = JSON.parse(decode(fields[4])) as unknown
-  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
-    throw new Error("opencode-agents-dir sidecar returned invalid metadata")
-  }
-  return {
-    kind: "ok",
-    source: decode(fields[2]),
-    body: decode(fields[3]),
-    metadata: metadata as Metadata,
-  }
+  return { source: decode(fields[2]!), body: decode(fields[3]!), metadata: JSON.parse(decode(fields[4]!)) as Metadata }
 }
 
-async function invokeSidecar(content: string, source: string): Promise<SidecarResult> {
-  const child = spawn(resolveSidecarPath(), [], { stdio: ["pipe", "pipe", "pipe"] })
-  return await new Promise<SidecarResult>((resolve, reject) => {
-    let output = ""
-    let settled = false
+interface PendingRequest {
+  resolve(line: string): void
+  reject(error: Error): void
+  timer: NodeJS.Timeout
+  chunks: string[]
+}
 
-    const fail = (error: Error) => {
-      if (settled) return
-      settled = true
-      child.kill()
-      reject(error)
-    }
+/** Reads documents one by one in a single sidecar process. After a failure the next document gets a new process. */
+export class DocumentParser {
+  #child: ChildProcess | undefined
+  #pending: PendingRequest | undefined
+  #last: Promise<unknown> = Promise.resolve()
 
-    child.on("error", () => fail(new Error("opencode-agents-dir Rust sidecar failed to start")))
-    child.stdout.setEncoding("utf8")
-    child.stdout.on("data", (chunk: string) => {
-      output += chunk
-      if (Buffer.byteLength(output, "utf8") > maximumOutputBytes) {
-        fail(new Error("opencode-agents-dir sidecar response is too large"))
-      }
+  parse(content: string, source = ""): Promise<MarkdownDocument | undefined> {
+    const response = this.#last.then(() => this.#request(`${protocol}\tparse\t${encode(source)}\t${encode(content)}\n`))
+    this.#last = response.catch(() => undefined)
+    return response.then(parseResponse)
+  }
+
+  close(): void {
+    this.#child?.stdin?.end()
+    this.#child = undefined
+  }
+
+  #request(line: string): Promise<string> {
+    const child = (this.#child ??= this.#start())
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => this.#fail(child, "did not answer in time"), responseTimeout)
+      this.#pending = { resolve, reject, timer, chunks: [] }
+      child.stdin!.write(line)
     })
-    child.stderr.resume()
-    child.on("close", (code) => {
-      if (settled) return
-      if (code !== 0) {
-        fail(new Error("opencode-agents-dir Rust sidecar exited unexpectedly"))
-        return
-      }
-      try {
-        settled = true
-        resolve(parseResponse(output))
-      } catch (error) {
-        settled = true
-        reject(error instanceof Error ? error : new Error("invalid sidecar response"))
-      }
-    })
-
-    child.stdin.on("error", () => fail(new Error("opencode-agents-dir Rust sidecar stopped reading")))
-    child.stdin.end(`${protocol}\tparse\t${encode(source)}\t${encode(content)}\n`)
-  })
-}
-
-/** Fails when the sidecar is missing or cannot run, so the plugin does not load with every file skipped. */
-export async function ensureSidecar(): Promise<void> {
-  await invokeSidecar("", "")
-}
-
-export async function parseMarkdownDocument(content: string, source = ""): Promise<MarkdownDocument | undefined> {
-  const result = await invokeSidecar(content, source)
-  if (result.kind === "none") return
-  return {
-    source: result.source ?? source,
-    metadata: result.metadata ?? {},
-    body: result.body ?? "",
   }
-}
 
-export async function parseFrontmatter(content: string): Promise<Metadata | undefined> {
-  return (await parseMarkdownDocument(content))?.metadata
+  #start(): ChildProcess {
+    const child = spawn(resolveSidecarPath(), [], { stdio: ["pipe", "pipe", "ignore"] })
+    child.on("error", () => this.#fail(child, "failed to start"))
+    child.on("close", () => this.#fail(child, "exited unexpectedly"))
+    child.stdin!.on("error", () => this.#fail(child, "stopped reading"))
+    child.stdout!.setEncoding("utf8").on("data", (chunk: string) => {
+      const pending = this.#pending
+      if (!pending || this.#child !== child) return
+      pending.chunks.push(chunk)
+      if (!chunk.endsWith("\n")) return
+      this.#settle()
+      pending.resolve(pending.chunks.join("").trimEnd())
+    })
+    return child
+  }
+
+  #settle(): void {
+    clearTimeout(this.#pending?.timer)
+    this.#pending = undefined
+  }
+
+  #fail(child: ChildProcess, reason: string): void {
+    if (this.#child !== child) return
+    this.#child = undefined
+    child.kill("SIGKILL")
+    const pending = this.#pending
+    this.#settle()
+    pending?.reject(new Error(`opencode-agents-dir Rust sidecar ${reason}`))
+  }
 }
 
 export function asString(value: unknown): string | undefined {

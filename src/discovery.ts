@@ -1,7 +1,7 @@
 import { readdir, readFile, realpath, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join, relative, sep } from "node:path"
-import { asString, parseMarkdownDocument, type MarkdownDocument } from "./frontmatter.js"
+import { asString, DocumentParser, type MarkdownDocument } from "./frontmatter.js"
 import { loadMcpServers, type McpServerMap } from "./mcp.js"
 import { reportSkipped } from "./report.js"
 import { insideDirectory, ruleScope, type Rule } from "./rules.js"
@@ -123,11 +123,11 @@ function relativeDocumentName(root: string, path: string): string {
   return value.replace(/\.md$/i, "")
 }
 
-async function readDocuments(directory: string): Promise<{ name: string; document: MarkdownDocument }[]> {
+async function readDocuments(parser: DocumentParser, directory: string): Promise<{ name: string; document: MarkdownDocument }[]> {
   const documents: { name: string; document: MarkdownDocument }[] = []
   for (const path of await markdownFiles(directory)) {
     try {
-      const document = await parseMarkdownDocument(await readFile(path, "utf8"), path)
+      const document = await parser.parse(await readFile(path, "utf8"), path)
       if (!document) continue
       const name = asString(document.metadata.name) || relativeDocumentName(directory, path)
       documents.push({ name, document })
@@ -138,13 +138,13 @@ async function readDocuments(directory: string): Promise<{ name: string; documen
   return documents
 }
 
-async function readRules(root: string, bases: string[]): Promise<Rule[]> {
+async function readRules(parser: DocumentParser, root: string, bases: string[]): Promise<Rule[]> {
   const rules: Rule[] = []
   for (const directory of ["rule", "rules"]) {
     for (const file of await markdownFiles(join(root, directory), /\.mdc?$/i)) {
       try {
-        const content = (await readFile(file, "utf8")).replace(/^\uFEFF/, "")
-        const document = await parseMarkdownDocument(content, file)
+        const content = await readFile(file, "utf8")
+        const document = await parser.parse(content, file)
         const body = document ? document.body : content.trim()
         const scope = ruleScope(document?.metadata ?? {})
         if (scope.kind === "invalid") console.warn(`agents-dir: skipped ${file}: no usable pattern in paths or globs`)
@@ -168,7 +168,7 @@ interface SkillDocument {
   document: MarkdownDocument
 }
 
-async function skillDocuments(root: string): Promise<SkillDocument[]> {
+async function skillDocuments(parser: DocumentParser, root: string): Promise<SkillDocument[]> {
   const files: { id: string; path: string }[] = []
   const queue: { directory: string; depth: number }[] = [{ directory: root, depth: 0 }]
   for (const item of queue) {
@@ -194,7 +194,7 @@ async function skillDocuments(root: string): Promise<SkillDocument[]> {
   const documents: SkillDocument[] = []
   for (const file of files.sort((a, b) => a.path.localeCompare(b.path))) {
     try {
-      const document = await parseMarkdownDocument(await readFile(file.path, "utf8"), file.path)
+      const document = await parser.parse(await readFile(file.path, "utf8"), file.path)
       if (document) documents.push({ id: file.id, document })
     } catch (error) {
       reportSkipped(file.path, error)
@@ -216,22 +216,29 @@ export async function loadAgentsAndCommands(
   const agents = new Map<string, MarkdownDocument>()
   const commands = new Map<string, MarkdownDocument>()
   const skills = new Map<string, MarkdownDocument>()
-  for (const root of sourceRoots(directories, homeDirectory, environment, options.global !== false)) {
-    if (options.rules !== false) {
-      // A global rule describes files of any project, or files kept next to its own `.agents`.
-      const owners = shared.has(root) ? [directories[0]!, dirname(root)] : [dirname(root)]
-      const real = await Promise.all(owners.map((owner) => realpath(owner).catch(() => owner)))
-      for (const rule of await readRules(root, unique([...owners, ...real]))) if (!rules.has(rule.path)) rules.set(rule.path, rule)
+  const parser = new DocumentParser()
+  try {
+    // Fails when the sidecar is missing or cannot run, so the plugin does not load with every file skipped.
+    await parser.parse("")
+    for (const root of sourceRoots(directories, homeDirectory, environment, options.global !== false)) {
+      if (options.rules !== false) {
+        // A global rule describes files of any project, or files kept next to its own `.agents`.
+        const owners = shared.has(root) ? [directories[0]!, dirname(root)] : [dirname(root)]
+        const real = await Promise.all(owners.map((owner) => realpath(owner).catch(() => owner)))
+        for (const rule of await readRules(parser, root, unique([...owners, ...real]))) if (!rules.has(rule.path)) rules.set(rule.path, rule)
+      }
+      for (const directory of ["agent", "agents"]) {
+        for (const item of await readDocuments(parser, join(root, directory))) agents.set(item.name, item.document)
+      }
+      for (const directory of ["command", "commands"]) {
+        for (const item of await readDocuments(parser, join(root, directory))) commands.set(item.name, item.document)
+      }
+      for (const directory of ["skill", "skills"]) {
+        for (const item of await skillDocuments(parser, join(root, directory))) skills.set(item.id, item.document)
+      }
     }
-    for (const directory of ["agent", "agents"]) {
-      for (const item of await readDocuments(join(root, directory))) agents.set(item.name, item.document)
-    }
-    for (const directory of ["command", "commands"]) {
-      for (const item of await readDocuments(join(root, directory))) commands.set(item.name, item.document)
-    }
-    for (const directory of ["skill", "skills"]) {
-      for (const item of await skillDocuments(join(root, directory))) skills.set(item.id, item.document)
-    }
+  } finally {
+    parser.close()
   }
   const mcp = await loadMcpServers(
     directories.at(-1)!,

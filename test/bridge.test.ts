@@ -1,50 +1,75 @@
 import { strict as assert } from "node:assert"
-import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises"
+import { chmod, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 import plugin, { applyAgent, commandText, concreteModel, evaluateCommandTemplate } from "../dist/index.js"
 import { loadAgentsAndCommands } from "../dist/discovery.js"
-import { parseFrontmatter, parseMarkdownDocument } from "../dist/frontmatter.js"
+import { DocumentParser } from "../dist/frontmatter.js"
 import { parseMcpDocument } from "../dist/mcp.js"
 import { resolveSidecarPath } from "../dist/sidecar.js"
 import { permissionsFor } from "../dist/permissions.js"
 
-test("parses Markdown frontmatter and keeps the body as the system prompt", async () => {
-  const document = await parseMarkdownDocument([
-    "---",
-    "name: reviewer",
-    'description: "Review: carefully"',
-    "model: '@review'",
-    "mode: subagent",
-    "tools:",
-    "  - read",
-    "  - task",
-    "spawns:",
-    "  - child-agent",
-    "---",
-    "# Review",
-    "",
-    "Inspect the patch.",
-  ].join("\n"), "/project/.agents/agents/reviewer.md")
+const sidecar = resolveSidecarPath()
 
-  assert.deepEqual(document.metadata, {
-    name: "reviewer",
-    description: "Review: carefully",
-    model: "@review",
-    mode: "subagent",
-    tools: ["read", "task"],
-    spawns: ["child-agent"],
+/** Runs with a shell script in place of the sidecar. */
+async function withSidecarScript(script, run) {
+  const root = await mkdtemp(join(tmpdir(), "opencode-agents-dir-script-"))
+  const path = join(root, "sidecar.sh")
+  await writeFile(path, `#!/bin/sh\n${script}\n`)
+  await chmod(path, 0o755)
+  process.env.OPENCODE_AGENTS_DIR_SIDECAR = path
+  try {
+    await run(root)
+  } finally {
+    delete process.env.OPENCODE_AGENTS_DIR_SIDECAR
+    await rm(root, { recursive: true, force: true })
+  }
+}
+
+test("reads documents of any size in one process and in order", async () => {
+  await withSidecarScript(`echo started >> "$0.log"\nexec "${sidecar}"`, async (root) => {
+    const parser = new DocumentParser()
+    const body = "Тело 😀\0\t\r\n".repeat(60_000) + "end"
+    const documents = await Promise.all([
+      parser.parse("---\nname: a\n---\nA", "/a.md"),
+      parser.parse("no frontmatter", "/none.md"),
+      parser.parse(`---\nname: big\n---\n${body}`, "/папка/b.md"),
+      parser.parse("---\nname: c\n---\nC", "/c.md"),
+    ])
+    parser.close()
+    assert.deepEqual(documents, [
+      { source: "/a.md", metadata: { name: "a" }, body: "A" },
+      undefined,
+      { source: "/папка/b.md", metadata: { name: "big" }, body },
+      { source: "/c.md", metadata: { name: "c" }, body: "C" },
+    ])
+    assert.equal(await readFile(join(root, "sidecar.sh.log"), "utf8"), "started\n")
   })
-  assert.equal(document.body, "# Review\n\nInspect the patch.")
-  assert.deepEqual(await parseFrontmatter("no frontmatter"), undefined)
 })
 
-test("parses block scalar descriptions", async () => {
-  const parse = async (style) => parseFrontmatter(`---\ndescription: ${style}\n  First line\n  second: line\n\n  Next\nname: demo\n---\n`)
-  assert.deepEqual(await parse(">"), { description: "First line second: line\nNext\n", name: "demo" })
-  assert.deepEqual(await parse(">-"), { description: "First line second: line\nNext", name: "demo" })
-  assert.deepEqual(await parse("|"), { description: "First line\nsecond: line\n\nNext\n", name: "demo" })
+test("a crash of the sidecar costs one document", async () => {
+  await withSidecarScript(`if mkdir "$0.crashed" 2>/dev/null; then read line; exit 3; fi\nexec "${sidecar}"`, async () => {
+    const parser = new DocumentParser()
+    const first = parser.parse("---\nname: a\n---\nA")
+    const second = parser.parse("---\nname: b\n---\nB")
+    await assert.rejects(first, /exited unexpectedly/)
+    assert.equal((await second)?.body, "B")
+    parser.close()
+  })
+})
+
+test("a comment after `tools:` keeps the agent restricted", async () => {
+  const parser = new DocumentParser()
+  const document = await parser.parse("---\nname: reviewer\ntools: # read only\n  - read\n---\nReview")
+  parser.close()
+  const agent = {}
+  applyAgent(agent, document, "reviewer")
+  assert.deepEqual(agent.permissions, [
+    { action: "*", resource: "*", effect: "deny" },
+    { action: "external_directory", resource: "*", effect: "allow" },
+    { action: "read", resource: "*", effect: "allow" },
+  ])
 })
 
 test("a link to a directory above does not repeat its files", async () => {
@@ -309,7 +334,8 @@ test("evaluates shell blocks after argument substitution", async () => {
 })
 
 test("applies request settings and explicit permission rules from nested frontmatter", async () => {
-  const document = await parseMarkdownDocument([
+  const parser = new DocumentParser()
+  const document = await parser.parse([
     "---",
     "name: reviewer",
     "permissions:",
@@ -327,6 +353,7 @@ test("applies request settings and explicit permission rules from nested frontma
     "---",
     "Instructions",
   ].join("\n"), "/project/.agents/agents/reviewer.md")
+  parser.close()
   const agent = { request: { settings: {}, headers: { Existing: "1" }, body: { keep: true } } }
   applyAgent(agent, document, "reviewer")
   assert.deepEqual(agent.permissions, [
@@ -555,5 +582,5 @@ test("dist runtime invokes the packaged Rust sidecar", async () => {
 test("does not load without a working sidecar", async (t) => {
   process.env.OPENCODE_AGENTS_DIR_SIDECAR = "/nonexistent/agents-dir-sidecar"
   t.after(() => { delete process.env.OPENCODE_AGENTS_DIR_SIDECAR })
-  await assert.rejects(plugin.setup({} as never), /failed to start/)
+  await assert.rejects(plugin.setup({ location: { directory: "/nonexistent" } } as never), /failed to start/)
 })

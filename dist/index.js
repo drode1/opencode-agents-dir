@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { loadAgentsAndCommands, projectDirectories } from "./discovery.js";
-import { asString, ensureSidecar } from "./frontmatter.js";
+import { asString } from "./frontmatter.js";
 import { permissionsFor } from "./permissions.js";
 import { matchingRules, renderRules, rulesInMessages, rulesMetadata, touchedFiles } from "./rules.js";
 function concreteModel(value) {
@@ -222,7 +222,6 @@ export { applyAgent, commandText, concreteModel, evaluateCommandTemplate };
 export default {
     id: "agents-dir",
     async setup(ctx) {
-        await ensureSidecar();
         const { agents, commands, skills, mcp, rules } = await loadAgentsAndCommands(await projectDirectories(ctx.location.directory, ctx.location.project?.directory), undefined, undefined, ctx.options);
         const mcpRegistration = await ctx.mcp?.transform((editor) => {
             for (const [name, config] of mcp) {
