@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
@@ -45,6 +45,22 @@ test("parses block scalar descriptions", async () => {
   assert.deepEqual(await parse(">"), { description: "First line second: line\nNext\n", name: "demo" })
   assert.deepEqual(await parse(">-"), { description: "First line second: line\nNext", name: "demo" })
   assert.deepEqual(await parse("|"), { description: "First line\nsecond: line\n\nNext\n", name: "demo" })
+})
+
+test("a link to a directory above does not repeat its files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "opencode-agents-dir-loop-"))
+  try {
+    const agents = join(root, ".agents", "agents")
+    await mkdir(join(agents, "team"), { recursive: true })
+    await writeFile(join(agents, "team", "one.md"), "---\ndescription: One\n---\nOne")
+    await symlink(agents, join(agents, "up"))
+    await symlink("..", join(agents, "team", "up"))
+    await symlink("team", join(agents, "same"))
+    const loaded = await loadAgentsAndCommands(root, root, {}, { global: false })
+    assert.deepEqual([...loaded.agents.keys()], ["same/one", "team/one"])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 test("keeps skills hidden from automatic invocation", async () => {

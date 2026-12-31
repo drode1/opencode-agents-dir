@@ -79,13 +79,15 @@ async function children(directory) {
 }
 async function markdownFiles(root, extension = /\.md$/i) {
     const files = [];
-    const queue = [root];
-    while (queue.length > 0) {
-        const directory = queue.shift();
-        const entries = await children(directory);
-        for (const entry of entries) {
+    const queue = [{ directory: root, parents: [] }];
+    for (const { directory, parents } of queue) {
+        const real = await realpath(directory).catch(() => directory);
+        // A link to a directory above would otherwise repeat every file until the system refuses the path.
+        if (parents.includes(real))
+            continue;
+        for (const entry of await children(directory)) {
             if (entry.type === "directory")
-                queue.push(entry.path);
+                queue.push({ directory: entry.path, parents: [...parents, real] });
             else if (extension.test(entry.name))
                 files.push(entry.path);
         }
