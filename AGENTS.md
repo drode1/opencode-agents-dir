@@ -8,6 +8,7 @@ This plugin bridges agents, commands, skills and MCP servers from project and gl
 - Project `.agents` files override global `.agents` files.
 - `model: "@role"` is intentionally omitted from the native agent model field. `opencode-roles` resolves it to a concrete model.
 - Do not read or log secrets from agent files.
+- Rules use the `session` and `tool` hooks. Session-wide rules are a fixed system part, rules for files are new messages. Never let the system prompt differ between requests, and never rewrite past messages.
 - Run `npm run check` before delivery.
 
 ## Sidecars in the release tag

@@ -84,10 +84,45 @@ interface Session {
     prompt(input: PromptInput & {
         sessionID: string;
     }): Promise<unknown>;
+    context?(input: {
+        sessionID: string;
+    }): Promise<unknown>;
+    hook?<Name extends keyof SessionHooks>(name: Name, callback: (event: SessionHooks[Name]) => void | Promise<void>): Promise<Registration | undefined>;
+}
+interface SessionRequest {
+    readonly sessionID: string;
+    system: {
+        type: string;
+        text?: string;
+        [key: string]: unknown;
+    }[];
+}
+interface SessionHooks {
+    context: SessionRequest;
+    compaction: SessionRequest;
+    generate: SessionRequest;
+    "experimental.step": {
+        readonly sessionID: string;
+        readonly messages: {
+            text: string;
+            description?: string;
+            metadata?: Record<string, unknown>;
+        }[];
+    };
+}
+interface ToolResultEvent {
+    readonly tool: string;
+    readonly sessionID: string;
+    readonly input: unknown;
+    readonly status: string;
+    readonly result?: unknown;
 }
 interface PluginContext {
     location: {
         directory: string;
+        project?: {
+            directory: string;
+        };
     };
     options?: DiscoveryOptions;
     agent: {
@@ -105,6 +140,9 @@ interface PluginContext {
         reload?(): Promise<void>;
     };
     session: Session;
+    tool?: {
+        hook(name: "execute.after", callback: (event: ToolResultEvent) => void | Promise<void>): Promise<Registration | undefined>;
+    };
 }
 declare function concreteModel(value: unknown): ConcreteModel | undefined;
 declare function applyAgent(agent: NativeAgent, document: MarkdownDocument, name: string): void;

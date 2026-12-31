@@ -1,13 +1,16 @@
-import { readdir, readFile, stat } from "node:fs/promises"
+import { readdir, readFile, realpath, stat } from "node:fs/promises"
 import { homedir } from "node:os"
-import { basename, join, relative, sep } from "node:path"
+import { basename, dirname, join, relative, sep } from "node:path"
 import { asString, parseMarkdownDocument, type MarkdownDocument } from "./frontmatter.js"
 import { loadMcpServers, type McpServerMap } from "./mcp.js"
+import { insideDirectory, ruleScope, type Rule } from "./rules.js"
 
 type Environment = Record<string, string | undefined>
 
 export interface DiscoveryOptions {
   global?: boolean
+  /** Set to false to leave `.agents/rules` alone. */
+  rules?: boolean
 }
 
 export interface DiscoveryResult {
@@ -15,6 +18,7 @@ export interface DiscoveryResult {
   commands: Map<string, MarkdownDocument>
   skills: Map<string, MarkdownDocument>
   mcp: McpServerMap
+  rules: Rule[]
 }
 
 const ignoredDirectories = new Set(["node_modules"])
@@ -23,16 +27,43 @@ function unique(values: string[]): string[] {
   return values.filter((value, index) => values.indexOf(value) === index)
 }
 
+/**
+ * Directories whose `.agents` belong to the session: from the project root down to the session's own directory, so the
+ * nearest one wins a name clash. Outside a project only the session's directory counts.
+ */
+export async function projectDirectories(directory: string, projectDirectory = directory): Promise<string[]> {
+  let start = directory
+  let root = projectDirectory
+  if (!insideDirectory(root, start)) {
+    try {
+      ;[start, root] = await Promise.all([realpath(start), realpath(root)])
+    } catch {
+      return [directory]
+    }
+    if (!insideDirectory(root, start)) return [directory]
+  }
+  const directories = [directory]
+  while (relative(root, start) !== "" && dirname(start) !== start) {
+    start = dirname(start)
+    directories.unshift(start)
+  }
+  return directories
+}
+
+function globalRoots(homeDirectory: string, environment: Environment): string[] {
+  const configDirectory = environment.XDG_CONFIG_HOME || join(homeDirectory, ".config")
+  return [join(homeDirectory, ".agents"), join(configDirectory, ".agents")]
+}
+
 export function sourceRoots(
-  projectDirectory: string,
+  projectDirectory: string | string[],
   homeDirectory = homedir(),
   environment: Environment = process.env,
   includeGlobal = true,
 ): string[] {
-  const configDirectory = environment.XDG_CONFIG_HOME || join(homeDirectory, ".config")
   return unique([
-    ...(includeGlobal ? [join(homeDirectory, ".agents"), join(configDirectory, ".agents")] : []),
-    join(projectDirectory, ".agents"),
+    ...(includeGlobal ? globalRoots(homeDirectory, environment) : []),
+    ...[projectDirectory].flat().map((directory) => join(directory, ".agents")),
   ])
 }
 
@@ -71,7 +102,7 @@ async function children(directory: string): Promise<DirectoryEntry[]> {
   return result.sort((a, b) => a.name.localeCompare(b.name))
 }
 
-async function markdownFiles(root: string): Promise<string[]> {
+async function markdownFiles(root: string, extension = /\.md$/i): Promise<string[]> {
   const files: string[] = []
   const queue = [root]
   while (queue.length > 0) {
@@ -79,7 +110,7 @@ async function markdownFiles(root: string): Promise<string[]> {
     const entries = await children(directory)
     for (const entry of entries) {
       if (entry.type === "directory") queue.push(entry.path)
-      else if (entry.name.toLowerCase().endsWith(".md")) files.push(entry.path)
+      else if (extension.test(entry.name)) files.push(entry.path)
     }
   }
   return files.sort((a, b) => relative(root, a).localeCompare(relative(root, b)))
@@ -109,6 +140,31 @@ async function readDocuments(directory: string): Promise<{ name: string; documen
     }
   }
   return documents
+}
+
+async function readRules(root: string, bases: string[]): Promise<Rule[]> {
+  const rules: Rule[] = []
+  for (const directory of ["rule", "rules"]) {
+    for (const file of await markdownFiles(join(root, directory), /\.mdc?$/i)) {
+      try {
+        const content = (await readFile(file, "utf8")).replace(/^\uFEFF/, "")
+        const document = await parseMarkdownDocument(content, file)
+        const body = document ? document.body : content.trim()
+        const scope = ruleScope(document?.metadata ?? {})
+        if (scope.kind === "invalid") console.warn(`agents-dir: skipped ${file}: no usable pattern in paths or globs`)
+        if (!body || scope.kind === "invalid" || scope.kind === "manual") continue
+        rules.push({
+          path: await realpath(file),
+          body,
+          bases,
+          ...(scope.kind === "files" ? { patterns: scope.patterns } : {}),
+        })
+      } catch (error) {
+        reportSkipped(file, error)
+      }
+    }
+  }
+  return rules
 }
 
 interface SkillDocument {
@@ -152,15 +208,25 @@ async function skillDocuments(root: string): Promise<SkillDocument[]> {
 }
 
 export async function loadAgentsAndCommands(
-  projectDirectory: string,
+  /** One directory, or the list from `projectDirectories`. */
+  projectDirectory: string | string[],
   homeDirectory = homedir(),
   environment: Environment = process.env,
   options: DiscoveryOptions = {},
 ): Promise<DiscoveryResult> {
+  const directories = [projectDirectory].flat()
+  const shared = new Set(globalRoots(homeDirectory, environment))
+  const rules = new Map<string, Rule>()
   const agents = new Map<string, MarkdownDocument>()
   const commands = new Map<string, MarkdownDocument>()
   const skills = new Map<string, MarkdownDocument>()
-  for (const root of sourceRoots(projectDirectory, homeDirectory, environment, options.global !== false)) {
+  for (const root of sourceRoots(directories, homeDirectory, environment, options.global !== false)) {
+    if (options.rules !== false) {
+      // A global rule describes files of any project, or files kept next to its own `.agents`.
+      const owners = shared.has(root) ? [directories[0]!, dirname(root)] : [dirname(root)]
+      const real = await Promise.all(owners.map((owner) => realpath(owner).catch(() => owner)))
+      for (const rule of await readRules(root, unique([...owners, ...real]))) if (!rules.has(rule.path)) rules.set(rule.path, rule)
+    }
     for (const directory of ["agent", "agents"]) {
       for (const item of await readDocuments(join(root, directory))) agents.set(item.name, item.document)
     }
@@ -172,10 +238,10 @@ export async function loadAgentsAndCommands(
     }
   }
   const mcp = await loadMcpServers(
-    projectDirectory,
+    directories.at(-1)!,
     homeDirectory,
     environment,
     options.global !== false,
   )
-  return { agents, commands, skills, mcp }
+  return { agents, commands, skills, mcp, rules: [...rules.values()] }
 }

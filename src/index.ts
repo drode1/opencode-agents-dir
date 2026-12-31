@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process"
-import { loadAgentsAndCommands, type DiscoveryOptions } from "./discovery.js"
+import { loadAgentsAndCommands, projectDirectories, type DiscoveryOptions } from "./discovery.js"
 import { asString, ensureSidecar, type MarkdownDocument } from "./frontmatter.js"
 import type { McpServerConfig } from "./mcp.js"
 import { permissionsFor } from "./permissions.js"
+import { matchingRules, renderRules, rulesInMessages, rulesMetadata, touchedFiles, type Rule } from "./rules.js"
 
 export interface ConcreteModel {
   providerID: string
@@ -88,10 +89,38 @@ interface Session {
   switchAgent?(input: { sessionID: string; agent: string }): Promise<unknown>
   switchModel?(input: { sessionID: string; model: ConcreteModel }): Promise<unknown>
   prompt(input: PromptInput & { sessionID: string }): Promise<unknown>
+  context?(input: { sessionID: string }): Promise<unknown>
+  hook?<Name extends keyof SessionHooks>(
+    name: Name,
+    callback: (event: SessionHooks[Name]) => void | Promise<void>,
+  ): Promise<Registration | undefined>
+}
+
+interface SessionRequest {
+  readonly sessionID: string
+  system: { type: string; text?: string; [key: string]: unknown }[]
+}
+
+interface SessionHooks {
+  context: SessionRequest
+  compaction: SessionRequest
+  generate: SessionRequest
+  "experimental.step": {
+    readonly sessionID: string
+    readonly messages: { text: string; description?: string; metadata?: Record<string, unknown> }[]
+  }
+}
+
+interface ToolResultEvent {
+  readonly tool: string
+  readonly sessionID: string
+  readonly input: unknown
+  readonly status: string
+  readonly result?: unknown
 }
 
 interface PluginContext {
-  location: { directory: string }
+  location: { directory: string; project?: { directory: string } }
   options?: DiscoveryOptions
   agent: {
     transform(update: (editor: AgentEditor) => void): Promise<Registration | undefined>
@@ -108,6 +137,12 @@ interface PluginContext {
     reload?(): Promise<void>
   }
   session: Session
+  tool?: {
+    hook(
+      name: "execute.after",
+      callback: (event: ToolResultEvent) => void | Promise<void>,
+    ): Promise<Registration | undefined>
+  }
 }
 
 function concreteModel(value: unknown): ConcreteModel | undefined {
@@ -265,14 +300,65 @@ async function existingCommandNames(ctx: PluginContext): Promise<Set<string>> {
   }
 }
 
+/**
+ * Session-wide rules join the system prompt with the same text on every request. A rule for certain files arrives as a
+ * new message before the model step that follows the read or edit, so the prompt prefix stays cached.
+ */
+async function registerRules(ctx: PluginContext, rules: readonly Rule[]): Promise<(Registration | undefined)[]> {
+  const { session, tool } = ctx
+  if (rules.length === 0 || !session.hook) return []
+  const always = rules.filter((rule) => !rule.patterns)
+  const scoped = rules.filter((rule) => rule.patterns)
+  const registrations: (Registration | undefined)[] = []
+  /** Rules OpenCode already sends itself, for example from `instructions` in its config. */
+  const native = new Map<string, Set<Rule>>()
+  const touched = new Map<string, Set<Rule>>()
+
+  const request = (event: SessionRequest): void => {
+    const text = event.system.map((part) => part.text ?? "").join("\n")
+    native.set(event.sessionID, new Set(scoped.filter((rule) => text.includes(rule.body))))
+    const missing = always.filter((rule) => !text.includes(rule.body))
+    if (missing.length > 0) event.system.push({ type: "text", text: renderRules(missing) })
+  }
+  for (const name of ["context", "compaction", "generate"] as const) {
+    registrations.push(await session.hook(name, request))
+  }
+  if (scoped.length === 0 || !tool || !session.context) return registrations
+
+  registrations.push(
+    await tool.hook("execute.after", async (event) => {
+      if (event.status !== "completed") return
+      const files = touchedFiles(event.tool, event.input, event.result, ctx.location.directory)
+      const matched = (await Promise.all(files.map((file) => matchingRules(scoped, file)))).flat()
+      const added = matched.filter((rule) => !native.get(event.sessionID)?.has(rule))
+      if (added.length > 0) touched.set(event.sessionID, new Set([...(touched.get(event.sessionID) ?? []), ...added]))
+    }),
+    await session.hook("experimental.step", async (event) => {
+      const pending = touched.get(event.sessionID)
+      if (!pending) return
+      touched.delete(event.sessionID)
+      // The context starts at the last compaction, so a rule that compaction removed comes back with the next file.
+      const shown = rulesInMessages(await session.context!({ sessionID: event.sessionID }).catch(() => undefined))
+      const added = [...pending].filter((rule) => !shown.has(rule.path))
+      if (added.length === 0) return
+      event.messages.push({
+        text: renderRules(added),
+        description: `Loaded ${added.map((rule) => rule.path).join(", ")}`,
+        metadata: rulesMetadata(added),
+      })
+    }),
+  )
+  return registrations
+}
+
 export { applyAgent, commandText, concreteModel, evaluateCommandTemplate }
 
 export default {
   id: "agents-dir",
   async setup(ctx: PluginContext): Promise<() => Promise<void>> {
     await ensureSidecar()
-    const { agents, commands, skills, mcp } = await loadAgentsAndCommands(
-      ctx.location.directory,
+    const { agents, commands, skills, mcp, rules } = await loadAgentsAndCommands(
+      await projectDirectories(ctx.location.directory, ctx.location.project?.directory),
       undefined,
       undefined,
       ctx.options,
@@ -352,7 +438,13 @@ export default {
         })
       }
     })
+    const ruleRegistrations = await registerRules(ctx, rules).catch((error: unknown) => {
+      // Rules are an addition: agents, commands and skills keep working on an OpenCode without these hooks.
+      console.warn(`agents-dir: rules are off: ${error instanceof Error ? error.message : String(error)}`)
+      return []
+    })
     return async () => {
+      for (const registration of ruleRegistrations.reverse()) await registration?.dispose?.()
       await skillRegistration?.dispose?.()
       await commandRegistration?.dispose?.()
       await agentRegistration?.dispose?.()

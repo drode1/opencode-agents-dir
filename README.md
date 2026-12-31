@@ -15,6 +15,7 @@ It provides:
 
 - registration through the public agent, command, skill, and MCP plugin APIs
 - registration of standalone `mcp.json` and `mcp.jsonc` server files through the public MCP transform API
+- rules from `.agents/rules`, including rules that load when the model opens or changes a matching file
 - project-over-global source precedence
 - precedence for native `.opencode` agents, commands, and MCP servers
 - command argument substitution, including `$ARGUMENTS`, positional `$1`-`$N`, fallback input append, and `!` shell interpolation
@@ -68,10 +69,13 @@ Rollback changes only the versioned `git+ssh` ref in the global `~/.config/openc
 - project and global `.agents/agent` and `.agents/agents` Markdown files, including nested files
 - project and global `.agents/command` and `.agents/commands` Markdown files, including nested files
 - project and global `.agents/skill` and `.agents/skills` roots, including flat `.md` skills and nested `SKILL.md` files up to six directory levels
+- project and global `.agents/rule` and `.agents/rules` Markdown files (`.md`, `.mdc`), including nested files
 - global roots `~/.agents/` and `$XDG_CONFIG_HOME/.agents/`
 - MCP files from global `~/.agents/mcp.json`, `$XDG_CONFIG_HOME/.agents/mcp.json`, `$XDG_CONFIG_HOME/opencode/mcp.json`, and project `.agents/mcp.json`, `.opencode/mcp.json`, or `mcp.json`
 
-Project files with the same name override global files. Native `.opencode` agents, commands, and MCP servers already loaded by OpenCode keep priority over bridge entries. Skill IDs come from the skill path, as in OpenCode, while the frontmatter `name` remains the display name.
+"Project" is every directory from the project root down to the one the session was opened in, so a session in a subdirectory gets the project's agents, commands, skills and rules. The project root is the Git (or Mercurial) checkout, a linked worktree included. Outside a repository only the session's own directory counts, and nothing above the project root is read. MCP files are read from the session's own directory only.
+
+When names clash, the file nearest to the session's directory wins, and project files override global files. Native `.opencode` agents, commands, and MCP servers already loaded by OpenCode keep priority over bridge entries. Skill IDs come from the skill path, as in OpenCode, while the frontmatter `name` remains the display name.
 
 For MCP, project files override global files and `mcp.jsonc` takes priority over `mcp.json` in the same directory. Native MCP servers already present in OpenCode keep priority over bridge entries. The plugin accepts a full OpenCode config shape (`{ "mcp": { "servers": {...}, "timeout": {...} } }`), an MCP section (`{ "servers": {...}, "timeout": {...} }`), or a direct server map. Comments and trailing commas are supported in JSONC. Root timeout defaults are merged into each server timeout when a server leaves a value unspecified.
 
@@ -88,9 +92,38 @@ Commands accept `name`, `description`, `agent`, `model`, `subtask` or `subagent`
 
 Skills accept `name`, `description`, `disable-model-invocation`, and `metadata.opencode/autoinvoke`. Boolean-like values `true`, `yes`, `on`, and `1` are handled as true, and `false`, `no`, `off`, and `0` as false.
 
+### Rules
+
+| Frontmatter | When the rule loads |
+| --- | --- |
+| `alwaysApply: true` | always |
+| `paths` or `globs` | when the model reads or changes a matching file |
+| `alwaysApply: false` without patterns | never by itself: point to it from `AGENTS.md` or a skill |
+| none of these fields, or no frontmatter | always |
+
+`paths` is the Claude Code field, `globs` and `alwaysApply` are the Cursor ones. Patterns can be a YAML list or a comma-separated string:
+
+```md
+---
+paths:
+  - "src/api/**/*.ts"
+  - "*.sql"
+---
+
+Validate every endpoint input.
+```
+
+- Patterns support `*`, `**`, `?`, `[abc]` and `{a,b}`. A pattern without a slash matches at any depth, a leading `/` ties it to the base directory, and a plain directory name covers everything below it.
+- The base is the directory that holds the rule's `.agents`. A global rule matches files of the current project and files next to its own `.agents`.
+- A matching rule arrives as a message right after the `read`, `edit`, `write` or `patch` call, once per session, in subagents too. After a compaction it comes back with the next matching file. Shell commands and searches do not load rules.
+- Rules that load always are added to the system prompt with the same text on every request, and rules for files never change it, so the prompt cache stays valid. A rule that OpenCode already sends, for example from `instructions` in its config, is not repeated.
+- A rule without a single usable pattern is skipped with a line in the server log.
+
+Set `"options": { "rules": false }` on the plugin entry to leave rules alone. File rules need an OpenCode with the `experimental.step` session hook (checked on 2.7.0).
+
 Files are loaded when the OpenCode server starts. Restart the server after changing a source file.
 
-OpenCode-native `.opencode` features stay outside this bridge: native agents, commands, and config keep precedence, while themes, `tui.json`, glossaries, `tool/`, `plugins/`, `env.d.ts`, system and managed configuration, ancestor directory discovery, URL skill sources, and live reload are handled by OpenCode or not provided by this plugin.
+OpenCode-native `.opencode` features stay outside this bridge: native agents, commands, and config keep precedence, while themes, `tui.json`, glossaries, `tool/`, `plugins/`, `env.d.ts`, system and managed configuration, URL skill sources, and live reload are handled by OpenCode or not provided by this plugin.
 
 ## Permissions and trust
 
