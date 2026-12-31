@@ -1,6 +1,6 @@
 # opencode-agents-dir
 
-This plugin bridges project and global `.agents` Markdown files into OpenCode. Keep the source-only runtime small and use only the public `agent.transform` and `command.transform` APIs.
+This plugin bridges agents, commands, skills and MCP servers from project and global `.agents` into OpenCode. Keep the runtime small and use only the public plugin API: the `agent`, `command`, `skill` and `mcp` transforms and `session`.
 
 ## Rules
 
