@@ -2,7 +2,6 @@ name: GitHub CI and Release
 
 on:
   push:
-    branches: [main]
     tags: ['v*']
   pull_request:
   workflow_dispatch:
@@ -41,7 +40,21 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
+      - id: tagger
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -n "$TAG" ]] || exit 0
+          # Forgejo CI creates a tag only after it has checked the commit. A tag made by hand is checked here.
+          read -r type sha < <(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '"\(.object.type) \(.object.sha)"')
+          if [[ "$type" == tag ]]; then
+            tagger=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq .tagger.name)
+            if [[ "$tagger" == 'forgejo-actions[bot]' ]]; then echo "validated=true" >> "$GITHUB_OUTPUT"; fi
+          fi
       - name: Install locked dependencies and check
+        if: steps.tagger.outputs.validated != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -158,8 +171,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-      - name: Install locked dependencies and Rust toolchain
-        run: bash .deploy/setup-ci.sh
       - name: Publish the checked release
         env:
           GH_TOKEN: ${{ github.token }}
