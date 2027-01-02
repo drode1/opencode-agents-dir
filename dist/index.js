@@ -220,7 +220,7 @@ async function registerRules(ctx, rules, registrations) {
 }
 export { applyAgent, commandText, concreteModel, evaluateCommandTemplate };
 export default {
-    id: "agents-dir",
+    id: "agent-files",
     async setup(ctx) {
         const { agents, commands, skills, mcp, rules } = await loadAgentsAndCommands(await projectDirectories(ctx.location.directory, ctx.location.project?.directory), undefined, undefined, ctx.options);
         const mcpRegistration = await ctx.mcp?.transform((editor) => {
@@ -258,7 +258,7 @@ export default {
                         const subagent = booleanValue(metadata.subagent) === true || booleanValue(metadata.subtask) === true;
                         if (subagent) {
                             if (!ctx.session.create) {
-                                throw new Error("opencode-agents-dir requires session.create for subagent commands");
+                                throw new Error("opencode-agent-files requires session.create for subagent commands");
                             }
                             const child = await ctx.session.create({
                                 parentID: sessionID,
@@ -309,7 +309,7 @@ export default {
         await registerRules(ctx, rules, ruleRegistrations).catch((error) => {
             // Rules are an addition: agents, commands and skills keep working on an OpenCode without these hooks.
             const missing = ruleRegistrations.length > 0 ? "rules for files" : "rules";
-            console.warn(`agents-dir: ${missing} are off: ${error instanceof Error ? error.message : String(error)}`);
+            console.warn(`agent-files: ${missing} are off: ${error instanceof Error ? error.message : String(error)}`);
         });
         return async () => {
             for (const registration of ruleRegistrations.reverse())

@@ -2,5 +2,5 @@
 export function reportSkipped(path, error) {
     if (error?.code === "ENOENT")
         return;
-    console.warn(`agents-dir: skipped ${path}: ${error instanceof Error ? error.message : String(error)}`);
+    console.warn(`agent-files: skipped ${path}: ${error instanceof Error ? error.message : String(error)}`);
 }

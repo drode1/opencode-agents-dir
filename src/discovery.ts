@@ -147,7 +147,7 @@ async function readRules(parser: DocumentParser, root: string, bases: string[]):
         const document = await parser.parse(content, file)
         const body = document ? document.body : content.trim()
         const scope = ruleScope(document?.metadata ?? {})
-        if (scope.kind === "invalid") console.warn(`agents-dir: skipped ${file}: no usable pattern in paths or globs`)
+        if (scope.kind === "invalid") console.warn(`agent-files: skipped ${file}: no usable pattern in paths or globs`)
         if (!body || scope.kind === "invalid" || scope.kind === "manual") continue
         rules.push({
           path: await realpath(file),

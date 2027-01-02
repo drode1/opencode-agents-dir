@@ -12,14 +12,14 @@ function decode(value) {
 function parseResponse(line) {
     const fields = line.split("\t");
     if (fields[0] !== protocol)
-        throw new Error("opencode-agents-dir sidecar returned an invalid protocol version");
+        throw new Error("opencode-agent-files sidecar returned an invalid protocol version");
     if (fields[1] === "none" && fields.length === 2)
         return;
     if (fields[1] === "error" && fields.length === 3) {
-        throw new Error(`opencode-agents-dir Rust sidecar rejected the request: ${decode(fields[2])}`);
+        throw new Error(`opencode-agent-files Rust sidecar rejected the request: ${decode(fields[2])}`);
     }
     if (fields[1] !== "ok" || fields.length !== 5) {
-        throw new Error("opencode-agents-dir sidecar returned an invalid response");
+        throw new Error("opencode-agent-files sidecar returned an invalid response");
     }
     return { source: decode(fields[2]), body: decode(fields[3]), metadata: JSON.parse(decode(fields[4])) };
 }
@@ -73,7 +73,7 @@ export class DocumentParser {
         child.kill("SIGKILL");
         const pending = this.#pending;
         this.#settle();
-        pending?.reject(new Error(`opencode-agents-dir Rust sidecar ${reason}`));
+        pending?.reject(new Error(`opencode-agent-files Rust sidecar ${reason}`));
     }
 }
 export function asString(value) {

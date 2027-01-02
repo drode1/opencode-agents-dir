@@ -1,6 +1,7 @@
 {
-  "name": "opencode-agents-dir",
-  "version": "1.3.0",
+  "name": "opencode-agent-files",
+  "version": "1.4.0",
+  "description": "Loads agents, commands, skills, rules and MCP servers from .agents and mcp.json into OpenCode",
   "private": true,
   "type": "module",
   "exports": {

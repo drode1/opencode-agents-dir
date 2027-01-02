@@ -1,4 +1,4 @@
-# opencode-agents-dir
+# Agent Files for OpenCode
 
 <p align="center">
   <a href="README.md"><strong>English</strong></a> |
@@ -23,7 +23,7 @@ It provides:
 
 ## Install
 
-Release packages and immutable tags are published in [GitHub Releases](https://github.com/drode1/opencode-agents-dir/releases).
+Release packages and immutable tags are published in [GitHub Releases](https://github.com/drode1/opencode-agent-files/releases).
 
 Add a versioned `git+ssh` plugin reference to the global `~/.config/opencode/opencode.json` `plugins` list:
 
@@ -31,7 +31,7 @@ Add a versioned `git+ssh` plugin reference to the global `~/.config/opencode/ope
 {
   "plugins": [
     {
-      "package": "git+ssh://git@github.com/drode1/opencode-agents-dir.git#v1.3.0"
+      "package": "git+ssh://git@github.com/drode1/opencode-agent-files.git#v1.4.0"
     }
   ]
 }
@@ -50,7 +50,9 @@ model: "@review"
 
 The bridge omits an `@role` alias from the native model field until `opencode-roles` resolves it. Without `opencode-roles`, that agent uses OpenCode's default model.
 
-The public repository is [github.com/drode1/opencode-agents-dir](https://github.com/drode1/opencode-agents-dir).
+The public repository is [github.com/drode1/opencode-agent-files](https://github.com/drode1/opencode-agent-files).
+
+Up to version 1.3.0 the plugin was called `opencode-agents-dir`. An entry with the old address keeps working because GitHub redirects it, but use the new one. The options are the same; the plugin id changed from `agents-dir` to `agent-files`. The sidecar binary keeps its old name.
 
 ## Rollback
 
@@ -60,7 +62,7 @@ Rollback changes only the versioned `git+ssh` ref in the global `~/.config/openc
 {
   "plugins": [
     {
-      "package": "git+ssh://git@github.com/drode1/opencode-agents-dir.git#v1.2.2"
+      "package": "git+ssh://git@github.com/drode1/opencode-agent-files.git#v1.2.2"
     }
   ]
 }
@@ -74,6 +76,8 @@ Rollback changes only the versioned `git+ssh` ref in the global `~/.config/openc
 - project and global `.agents/rule` and `.agents/rules` Markdown files (`.md`, `.mdc`), including nested files
 - global roots `~/.agents/` and `$XDG_CONFIG_HOME/.agents/`
 - MCP files from global `~/.agents/mcp.json`, `$XDG_CONFIG_HOME/.agents/mcp.json`, `$XDG_CONFIG_HOME/opencode/mcp.json`, and project `.agents/mcp.json`, `.opencode/mcp.json`, or `mcp.json`
+
+`AGENTS.md` is read by OpenCode itself, so the plugin does not load it a second time.
 
 "Project" is every directory from the project root down to the one the session was opened in, so a session in a subdirectory gets the project's agents, commands, skills and rules. The project root is the Git (or Mercurial) checkout, a linked worktree included. Outside a repository only the session's own directory counts, and nothing above the project root is read. MCP files are read from the session's own directory only.
 
@@ -160,11 +164,7 @@ The common sidecar matrix is:
 | `win32-x64` | `x86_64-pc-windows-msvc` | `agents-dir-sidecar-win32-x64` |
 | `win32-arm64` | `aarch64-pc-windows-msvc` | `agents-dir-sidecar-win32-arm64` |
 
-The GitHub Actions release workflow builds all six sidecars, restores their executable modes after artifact upload, runs `.deploy/verify-sidecar-layout.mjs`, and publishes the verified npm archive on GitHub Releases. The Forgejo CI workflow validates the revision only because its runner provides `ubuntu-latest` but no macOS, Windows, or ARM runners.
-
-## License
-
-MIT, see [LICENSE](LICENSE).
+The GitHub Actions release workflow builds all six sidecars, restores their executable modes after artifact upload, runs `.deploy/verify-sidecar-layout.mjs`, and publishes the verified npm archive on GitHub Releases. The Forgejo CI workflow checks every push to `main` and creates the tag and the Forgejo release of a new version. It builds no sidecars, because its runner provides `ubuntu-latest` but no macOS, Windows, or ARM runners.
 
 ## Runtime architecture
 
@@ -183,3 +183,7 @@ v1<TAB>parse<TAB>base64(source)<TAB>base64(content)
 ```
 
 The response is `v1<TAB>ok<TAB>base64(source)<TAB>base64(body)<TAB>base64(metadata-json)`, `v1<TAB>none`, or a base64-encoded error response. This keeps arbitrary Markdown and paths out of the transport delimiters.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

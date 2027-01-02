@@ -15,5 +15,5 @@ export function resolveSidecarPath() {
     const localDebug = join(moduleDirectory, "..", "rust", "agents-dir-core", "target", "debug", binaryName());
     if (existsSync(localDebug))
         return localDebug;
-    throw new Error("opencode-agents-dir Rust sidecar is unavailable; set OPENCODE_AGENTS_DIR_SIDECAR or install a package containing the platform binary");
+    throw new Error("opencode-agent-files Rust sidecar is unavailable; set OPENCODE_AGENTS_DIR_SIDECAR or install a package containing the platform binary");
 }

@@ -1,4 +1,4 @@
-# opencode-agents-dir
+# Agent Files для OpenCode
 
 <p align="center">
   <a href="README.md">English</a> |
@@ -23,7 +23,7 @@
 
 ## Установка
 
-Пакеты выпусков и immutable-теги публикуются в [GitHub Releases](https://github.com/drode1/opencode-agents-dir/releases).
+Пакеты выпусков и immutable-теги публикуются в [GitHub Releases](https://github.com/drode1/opencode-agent-files/releases).
 
 Добавьте версионированную `git+ssh`-ссылку на плагин в список `plugins` глобального `~/.config/opencode/opencode.json`:
 
@@ -31,7 +31,7 @@
 {
   "plugins": [
     {
-      "package": "git+ssh://git@github.com/drode1/opencode-agents-dir.git#v1.3.0"
+      "package": "git+ssh://git@github.com/drode1/opencode-agent-files.git#v1.4.0"
     }
   ]
 }
@@ -50,7 +50,9 @@ model: "@review"
 
 Bridge убирает alias `@role` из нативного поля модели до разрешения `opencode-roles`. Без `opencode-roles` агент использует модель OpenCode по умолчанию.
 
-Публичный репозиторий: [github.com/drode1/opencode-agents-dir](https://github.com/drode1/opencode-agents-dir).
+Публичный репозиторий: [github.com/drode1/opencode-agent-files](https://github.com/drode1/opencode-agent-files).
+
+До версии 1.3.0 включительно плагин назывался `opencode-agents-dir`. Запись со старым адресом продолжает работать, потому что GitHub перенаправляет её, но лучше указать новый. Настройки те же; id плагина сменился с `agents-dir` на `agent-files`. Программа sidecar сохранила старое имя.
 
 ## Откат
 
@@ -60,7 +62,7 @@ Bridge убирает alias `@role` из нативного поля модел�
 {
   "plugins": [
     {
-      "package": "git+ssh://git@github.com/drode1/opencode-agents-dir.git#v1.2.2"
+      "package": "git+ssh://git@github.com/drode1/opencode-agent-files.git#v1.2.2"
     }
   ]
 }
@@ -74,6 +76,8 @@ Bridge убирает alias `@role` из нативного поля модел�
 - проектные и глобальные Markdown-файлы `.agents/rule` и `.agents/rules` (`.md`, `.mdc`), включая вложенные
 - глобальные корни `~/.agents/` и `$XDG_CONFIG_HOME/.agents/`
 - MCP-файлы из `~/.agents/mcp.json`, `$XDG_CONFIG_HOME/.agents/mcp.json`, `$XDG_CONFIG_HOME/opencode/mcp.json`, а также из `.agents/mcp.json`, `.opencode/mcp.json` или `mcp.json` проекта
+
+`AGENTS.md` OpenCode читает сам, поэтому плагин не загружает его второй раз.
 
 «Проект» — это все каталоги от корня проекта до того, где открыта сессия, поэтому сессия в подпапке получает агентов, команды, skills и правила проекта. Корень проекта — это checkout Git (или Mercurial), в том числе связанный worktree. Вне репозитория учитывается только каталог самой сессии, а выше корня проекта ничего не читается. MCP-файлы читаются только из каталога сессии.
 
@@ -160,7 +164,25 @@ npm run check
 | `win32-x64` | `x86_64-pc-windows-msvc` | `agents-dir-sidecar-win32-x64` |
 | `win32-arm64` | `aarch64-pc-windows-msvc` | `agents-dir-sidecar-win32-arm64` |
 
-Release workflow в GitHub Actions собирает все шесть sidecar, восстанавливает исполняемые права после artifact upload, запускает `.deploy/verify-sidecar-layout.mjs` и публикует проверенный npm-архив в GitHub Releases. Forgejo CI только проверяет ревизию, потому что его runner предоставляет `ubuntu-latest`, но не macOS-, Windows- и ARM-runners.
+Release workflow в GitHub Actions собирает все шесть sidecar, восстанавливает исполняемые права после artifact upload, запускает `.deploy/verify-sidecar-layout.mjs` и публикует проверенный npm-архив в GitHub Releases. Forgejo CI проверяет каждый push в `main`, а для новой версии создаёт тег и релиз в Forgejo. Sidecar он не собирает, потому что его runner предоставляет `ubuntu-latest`, но не macOS-, Windows- и ARM-runners.
+
+## Архитектура runtime
+
+Адаптер OpenCode на TypeScript регистрирует всё найденное, ищет файлы и общается с процессом. Frontmatter разбирает Rust-программа `agents-dir-sidecar` из пакета по построчному stdio-протоколу. Если sidecar недоступен, плагин сразу сообщает об ошибке и не подменяет его парсером на JavaScript.
+
+Один процесс sidecar читает все файлы источников сессии по одному запросу и завершается. Если он упал или не ответил за 30 секунд, пропускается только текущий файл, а для следующего запускается новый процесс.
+
+`npm run bundle:sidecar` собирает release-версию для этой машины и кладёт её в `dist/sidecar/<platform>-<arch>/agents-dir-sidecar`. Нужный каталог выбирается по `process.platform-process.arch`. Выпуск использует матрицу из шести целей выше и останавливается, если какой-то из них нет.
+
+Для разработки и тестов программу можно указать явно через `OPENCODE_AGENTS_DIR_SIDECAR`. Выпуск объединяет шесть артефактов матрицы перед `npm pack --ignore-scripts`; локальная команда сборки нужна только для проверок.
+
+Протокол передаёт один запрос одной строкой UTF-8:
+
+```text
+v1<TAB>parse<TAB>base64(source)<TAB>base64(content)
+```
+
+Ответ: `v1<TAB>ok<TAB>base64(source)<TAB>base64(body)<TAB>base64(metadata-json)`, `v1<TAB>none` или ошибка в base64. Поэтому любой Markdown и любые пути не мешают разделителям.
 
 ## Лицензия
 
